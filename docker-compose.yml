@@ -7,14 +7,14 @@
 #   4. docker compose logs -f   # verify
 #
 # Cross-platform: works on Ubuntu, fnOS, Synology, ZSpace, unRAID, etc.
-# The image (ghcr.io/jjrex/cryptopan:0.5.0) is multi-arch
+# The image (ghcr.io/jjrexwang/cryptopan:0.5.0) is multi-arch
 # (linux/amd64 + linux/arm64) — Docker auto-pulls the right one.
 
 version: "3.8"
 
 services:
   cryptopan:
-    image: ghcr.io/jjrex/cryptopan:0.6.0
+    image: ghcr.io/jjrexwang/cryptopan:0.6.0
     container_name: cryptopan
 
     # Restart policy: always come back unless explicitly stopped

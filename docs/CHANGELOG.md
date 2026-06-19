@@ -57,7 +57,7 @@
 fnOS 第三方 fpk 模式撞墙：v0.2.0 → v0.3.1 共 5 个版本，最终 `/vol02/1000-1-*` 子目录 ACL 不可逾越。
 
 ### Added
-- **标准 Docker 镜像**（`ghcr.io/jjrex/cryptopan:0.5.0`）
+- **标准 Docker 镜像**（`ghcr.io/jjrexwang/cryptopan:0.5.0`）
   - 多阶段构建（Go 1.23-alpine → alpine 3.20 runtime）
   - 多架构支持：`linux/amd64` + `linux/arm64`
   - 镜像大小 ~15 MB

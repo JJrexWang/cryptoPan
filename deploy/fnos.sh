@@ -19,7 +19,7 @@ set -euo pipefail
 : "${CRYPTOPAN_CIPHERTEXT_DIR:=/vol02/1000-1-49846327/备份盘/cryptopan}"
 : "${CRYPTOPAN_PLAINTEXT_DIR:=/vol1/@appdata/cryptopan/vault}"
 : "${SSH_PASSWORD:=}"  # only used if ssh-copy-id hasn't been done
-IMAGE="ghcr.io/jjrex/cryptopan:0.5.0"
+IMAGE="ghcr.io/jjrexwang/cryptopan:0.5.0"
 
 log()  { echo "[$(date +%H:%M:%S)] $*"; }
 fail() { log "ERROR: $*" >&2; exit 1; }

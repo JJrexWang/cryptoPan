@@ -13,7 +13,7 @@ set -euo pipefail
 
 # ---- Config ----
 IMAGE_NAME="${IMAGE_NAME:-cryptopan}"
-REGISTRY="${REGISTRY:-ghcr.io/jjrex}"
+REGISTRY="${REGISTRY:-ghcr.io/jjrexwang}"
 DEFAULT_TAG="$(git describe --tags --always 2>/dev/null || echo 'latest')"
 
 # ---- Parse args ----

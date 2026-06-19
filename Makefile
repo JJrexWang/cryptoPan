@@ -50,11 +50,11 @@ logs:
 	@sudo docker logs -f cpm-test
 
 full-clean:
-	@sudo docker images | grep -E "^cryptopan|^ghcr.io/jjrex/cryptopan" | awk '{print $$3}' | xargs -r sudo docker rmi -f 2>/dev/null
+	@sudo docker images | grep -E "^cryptopan|^ghcr.io/jjrexwang/cryptopan" | awk '{print $$3}' | xargs -r sudo docker rmi -f 2>/dev/null
 	@echo "done"
 
 image-info:
-	@sudo docker images cryptopan ghcr.io/jjrex/cryptopan --format "table {{.Repository}}:{{.Tag}}	{{.ID}}	{{.Size}}"
+	@sudo docker images cryptopan ghcr.io/jjrexwang/cryptopan --format "table {{.Repository}}:{{.Tag}}	{{.ID}}	{{.Size}}"
 
 # ---- Go dev targets ----
 

@@ -194,7 +194,7 @@ version: "3.8"
 
 services:
   cryptopan:
-    image: ghcr.io/jjrex/cryptopan:0.5.0
+    image: ghcr.io/jjrexwang/cryptopan:0.5.0
     container_name: cryptopan
     restart: unless-stopped
 
@@ -356,7 +356,7 @@ rsync -a /home/jjrex/cryptopan-vault/ ~/backup/plaintext-$(date +%F)/
 
 ## 八、跨架构支持
 
-`ghcr.io/jjrex/cryptopan:0.5.0` 镜像同时支持：
+`ghcr.io/jjrexwang/cryptopan:0.5.0` 镜像同时支持：
 - `linux/amd64`（x86_64 NAS、Ubuntu 26、Mac M1/M2 用 Docker Desktop）
 - `linux/arm64`（飞牛 fnOS ARM 版、群晖 ARM、绿联 ARM、苹果 M 系列）
 

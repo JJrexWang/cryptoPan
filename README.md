@@ -188,7 +188,7 @@ cd cryptopan && bash deploy/ubuntu.sh
 FNOS_HOST=jjrex@192.168.99.3 bash deploy/fnos.sh
 ```
 
-镜像：`ghcr.io/jjrex/cryptopan:0.5.0`（多架构 linux/amd64 + linux/arm64）。
+镜像：`ghcr.io/jjrexwang/cryptopan:0.5.0`（多架构 linux/amd64 + linux/arm64）。
 
 **不需要 FUSE 设备、不需要 `CAP_SYS_ADMIN`**——v0.4.0 改成 userspace sync 守护进程。
 
