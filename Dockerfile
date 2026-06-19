@@ -56,7 +56,10 @@ COPY deploy/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
 WORKDIR /var/lib/cryptopan
-USER cryptopan
+# Run as root inside the container. v0.4.0+ sync daemon doesn't use FUSE,
+# so non-root isn't required. Running as root lets the daemon write to
+# bind-mounted host directories regardless of the host uid.
+USER root
 
 # Expose web UI port (v0.6.0+)
 EXPOSE 8080

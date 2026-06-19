@@ -20,44 +20,45 @@ services:
     # Restart policy: always come back unless explicitly stopped
     restart: unless-stopped
 
-    # Mount the master key as a Docker secret
-    # (more secure than env vars — not visible in `docker inspect`)
-    secrets:
-      - master_key
-    # Optional: web auth as a secret (recommended; see CRYPTOPAN_WEB_AUTH_FILE)
-    secrets:
-      - source: ${CRYPTOPAN_WEB_AUTH_FILE:-/dev/null}
-        target: web_auth
-        mode: 0400
-        optional: true
-
     ports:
-      # Web UI (v0.6.0+). Bind to 127.0.0.1 by default — do NOT expose
-      # 0.0.0.0 unless you've set CRYPTOPAN_WEB_USER and CRYPTOPAN_WEB_PASSWORD.
-      - "${CRYPTOPAN_WEB_BIND:-127.0.0.1}:${CRYPTOPAN_WEB_PORT:-8080}:8080"
+      # Web UI (v0.6.0+).
+      # ⚠️ IMPORTANT: CRYPTOPAN_WEB_BIND must be 0.0.0.0 (NOT 127.0.0.1)
+      # for Docker port forwarding to work. The host-side bind in `ports:`
+      # below is the SECURITY boundary; CRYPTOPAN_WEB_BIND controls only
+      # what address inside the container listens on.
+      # For LAN/internet exposure, ALSO set CRYPTOPAN_WEB_USER and
+      # CRYPTOPAN_WEB_PASSWORD.
+      - "${CRYPTOPAN_DOCKER_PORT_BIND:-127.0.0.1}:${CRYPTOPAN_WEB_PORT:-8080}:8080"
 
     volumes:
-      # Bind mount ciphertext source (cloud drive / any directory)
-      # :ro = read-only inside the container (defense in depth)
+      # Master key as a bind mount (NOT a Docker secret — compose v2
+      # converts `secrets:` to read-only bind mounts, which is exactly
+      # what we want anyway).
+      - type: bind
+        source: ${CRYPTOPAN_KEY_FILE:?CRYPTOPAN_KEY_FILE must be set in .env}
+        target: /run/secrets/master.key
+        read_only: true
+
+      # Ciphertext storage. v0.4.0+ sync daemon needs to write `.cpm/`
+      # subdirectory (index files), so this MUST be rw (not ro).
       - type: bind
         source: ${CRYPTOPAN_CIPHERTEXT_DIR:?CRYPTOPAN_CIPHERTEXT_DIR must be set in .env}
         target: /ciphertext
-        read_only: true
 
-      # Bind mount plaintext vault (host-side readable, container writable)
+      # Plaintext vault (host-side readable, container writable).
       - type: bind
         source: ${CRYPTOPAN_PLAINTEXT_DIR:?CRYPTOPAN_PLAINTEXT_DIR must be set in .env}
         target: /plaintext
 
     environment:
       - TZ=${TZ:-UTC}
-      # Web UI authentication (v0.6.0+). Leave blank for localhost-only.
-      # When non-localhost binding, BOTH must be set.
+      # Web UI: 0.0.0.0 = accept Docker port-forward connections.
+      # Auth (Basic Auth) via CRYPTOPAN_WEB_USER + CRYPTOPAN_WEB_PASSWORD.
+      - CRYPTOPAN_WEB_BIND=${CRYPTOPAN_WEB_BIND:-0.0.0.0}
+      - CRYPTOPAN_WEB_PORT=${CRYPTOPAN_WEB_PORT:-8080}
       - CRYPTOPAN_WEB_USER=${CRYPTOPAN_WEB_USER:-}
       - CRYPTOPAN_WEB_PASSWORD=${CRYPTOPAN_WEB_PASSWORD:-}
 
-    # Default CMD from Dockerfile: serve --config /etc/cryptopan/cryptopan.yaml
-    # Override with `command:` to use just sync (no web UI) if you prefer.
     command: ["serve", "--config", "/etc/cryptopan/cryptopan.yaml"]
 
     # Health check uses the web UI's /healthz endpoint (no auth required)
@@ -77,9 +78,3 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-secrets:
-  master_key:
-    file: ${CRYPTOPAN_KEY_FILE:?CRYPTOPAN_KEY_FILE must be set in .env}
-  # CRYPTOPAN_WEB_AUTH_FILE is optional — pointing to a file with
-  # "user:password" on a single line enables basic auth.

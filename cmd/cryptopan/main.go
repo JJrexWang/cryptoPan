@@ -29,6 +29,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -165,26 +166,36 @@ func runServe(args []string) error {
 	rest := []string(nil)
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	portFlag := fs.Int("port", 0, "HTTP port for web UI (default: from config web.port, else 8080)")
-	bindFlag := fs.String("bind", "", "bind address (default: from config web.bind, else 127.0.0.1)")
+	bindFlag := fs.String("bind", os.Getenv("CRYPTOPAN_WEB_BIND"), "bind address (default: from CRYPTOPAN_WEB_BIND or config web.bind, else 127.0.0.1)")
 	webUser := fs.String("web-user", os.Getenv("CRYPTOPAN_WEB_USER"), "basic auth user (overrides CRYPTOPAN_WEB_USER)")
 	webPass := fs.String("web-password", os.Getenv("CRYPTOPAN_WEB_PASSWORD"), "basic auth password (overrides CRYPTOPAN_WEB_PASSWORD)")
-	// First pass: parse flags
+	cfgFlag := fs.String("config", "", "path to cryptopan.yaml (alternative to positional arg)")
 	fs.Parse(args)
 	rest = fs.Args()
-	if len(rest) != 1 {
-		return errors.New("serve: expected exactly one positional arg: <configPath>")
+	cfgPath := *cfgFlag
+	if cfgPath == "" {
+		if len(rest) != 1 {
+			return errors.New("serve: expected exactly one positional arg: <configPath> (or use --config)")
+		}
+		cfgPath = rest[0]
 	}
-	cfgPath := rest[0]
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err
 	}
-	// Resolve effective bind/port: flag > config > default
+	// Resolve effective bind/port: flag > env (CRYPTOPAN_WEB_BIND already used as default) > config > fallback
 	bind := *bindFlag
 	if bind == "" {
 		bind = cfg.Web.Bind
 	}
 	port := *portFlag
+	if port == 0 {
+		if envPort := os.Getenv("CRYPTOPAN_WEB_PORT"); envPort != "" {
+			if n, err := strconv.Atoi(envPort); err == nil {
+				port = n
+			}
+		}
+	}
 	if port == 0 {
 		port = cfg.Web.Port
 	}

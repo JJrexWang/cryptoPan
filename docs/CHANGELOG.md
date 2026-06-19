@@ -342,3 +342,32 @@ fnOS 第三方 fpk 模式撞墙：v0.2.0 → v0.3.1 共 5 个版本，最终 `/v
 - 模拟 fnOS 真实场景：cmd/main 在 `/var/apps/.../cmd/main`，binary 在 `/vol1/@appcenter/.../target/app/bin/cryptopan`
 - cmd/main 自动找到正确 BIN ✅
 - log 里显示 `BIN=/tmp/.../vol1/@appcenter/.../target/app/bin/cryptopan` ✅
+
+## v0.6.1 — 2026-06-19（Docker 部署 bug fix）
+
+### Fixed（用户实际跑 docker 镜像发现的问题）
+1. **`cryptopan serve` 不支持 `--config` flag** — 只支持位置参数；Docker compose 用 `--config /etc/...` 时报 "flag provided but not defined"。修法：加 `--config` flag，跟位置参数兼容。
+2. **`CRYPTOPAN_WEB_BIND` 环境变量没被读取** — `runServe` 只读 `--bind` flag 和 cfg.Web.Bind。修法：bind flag 默认值从 env var 读，port 也加 `CRYPTOPAN_WEB_PORT` 支持。
+3. **容器内 `web.bind: 127.0.0.1` 跟 Docker port forwarding 冲突** — 容器内只接 localhost，外部 port forward 的连接被 reset。修法：compose 设置 `CRYPTOPAN_WEB_BIND=0.0.0.0`；安全性靠 host-side `ports:` bind（默认 127.0.0.1）。
+4. **`Docker secrets:` 在 compose v2 降级为 bind mount ro** — chown/chmod 都失败（Read-only file system）。修法：不用 secrets block，改用直接 bind mount `:ro`，entrypoint 复制到 tmpfs 后改权限。
+5. **容器内 cryptopan uid=100 vs host jjrex uid=1000** — 容器内非 root 用户对 host bind mount 目录没写权限。修法：容器内以 root 跑 daemon（v0.4.0 sync 不需要非 root）。
+6. **ciphertextDir 必须 rw 不是 ro** — sync 守护进程要在 ciphertext 下创建 `.cpm/` 索引。之前 compose 写 `:ro` 是错的。
+
+### Changed
+- docker-compose.yml：用 bind mount 替代 `secrets:` 块
+- .env.example：拆 `CRYPTOPAN_WEB_BIND`（容器内）和 `CRYPTOPAN_DOCKER_PORT_BIND`（host 端）
+- deploy/docker/entrypoint.sh：cp master.key 到 tmpfs 再 chmod
+- Dockerfile：装 wget（healthcheck 用），USER root（bind mount 兼容性）
+
+### Verified（实际跑 cryptopan:0.6.0 镜像）
+- ✅ `cryptopan:0.6.0` 镜像构建成功（32.3 MB，alpine 3.20）
+- ✅ `docker compose up -d` 启动 healthy
+- ✅ `curl http://127.0.0.1:8080/healthz` 返回 `ok`
+- ✅ Dashboard / Browse / Logs 渲染正确（HTTP 200, 6.3KB HTML）
+- ✅ JSON API /api/status 返回正确状态
+- ✅ 写文件 → 自动加密 → 同步到 ciphertext blobs（push=3, ciphertext=3 blobs）
+- ✅ Upload via web UI → 落 plaintext → sync 加密
+- ✅ Download via web UI → 解密正确
+- ✅ Delete via web UI → `{"ok":true}` + 文件消失
+- ✅ Rescan 触发 → rescanCount += 1
+

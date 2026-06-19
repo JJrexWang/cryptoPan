@@ -507,3 +507,48 @@ volumes:
 - **架构演进能消除历史包袱**：v0.4.0 从 FUSE 改 sync 守护进程，无意中把"需要 CAP_SYS_ADMIN"这个最大的 Docker 坑给消了
 - **跨平台部署不一定要写平台特定代码**——容器就是最大的抽象层
 - **承认失败是工程能力**：v0.3.1 是"fpk 模式能达到的极限"，再往后是死胡同；改成 Docker 不是放弃，是换战场
+
+## 28. v0.6.1 Docker 部署踩坑（用户实跑 cryptopan:0.6.0 镜像）
+
+v0.6.0 commit 之后用户实跑 docker 镜像，发现 6 个 bug：
+
+### Bug A: `cryptopan serve` 不支持 `--config` flag
+Docker compose 里 command 写 `["serve", "--config", "/etc/cryptopan/cryptopan.yaml"]`，但 runServe 只支持位置参数。
+**症状**: `flag provided but not defined: -config`
+**修法**: 加 `--config` flag，跟位置参数都支持。
+**教训**: CLI 应该两种风格都支持（位置参数 + --flag），Docker compose 习惯用 flag。
+
+### Bug B: CRYPTOPAN_WEB_BIND 环境变量没读
+runServe 的 bindFlag 默认值是 `""`，没读 env var。
+**症状**: 设了 `CRYPTOPAN_WEB_BIND=0.0.0.0` 但容器内还是 listen 127.0.0.1。
+**修法**: bind flag 默认值 = `os.Getenv("CRYPTOPAN_WEB_BIND")`，port 类似。
+
+### Bug C: 容器内 web.bind=127.0.0.1 跟 port forwarding 冲突
+**症状**: 容器 healthy，但 host curl `connection reset by peer`。
+**根因**: net.Dial 到容器 → 容器内 server 只 listen 127.0.0.1 → 非 localhost 连接被拒。
+**修法**: Docker 部署时设 `CRYPTOPAN_WEB_BIND=0.0.0.0`；安全性靠 host-side `ports:` bind（默认 127.0.0.1:8080:8080）。
+**教训**: 容器内 bind 地址 ≠ host 暴露地址。这俩是不同概念，要分开配。
+
+### Bug D: Docker compose v2 把 `secrets:` 降级为 bind mount ro
+**症状**: `chown: /run/secrets/master.key: Read-only file system`
+**根因**: compose v2 用 `file:` source 的 secrets 默认就 bind mount，ro。
+**修法**: 不用 secrets block，直接 bind mount master.key `:ro`，entrypoint.sh 复制到 `/tmp/cpm-secrets/` 再 chmod 600。
+
+### Bug E: 容器内 cryptopan uid=100 vs host jjrex uid=1000
+**症状**: `mkdir /ciphertext/.cpm: permission denied`
+**根因**: alpine `adduser` 默认从 uid 100 开始编号，host Ubuntu 的 jjrex 是 uid 1000。Linux 文件权限只看 uid 数字，uid 100 ≠ uid 1000。
+**修法**: 容器内以 root 跑 daemon（v0.4.0 sync 不需要非 root 权限——它不走 FUSE）。
+**教训**: 容器内非 root 用户的 uid 在不同 base image 里不同（alpine=100, ubuntu=1000, debian=1000）。跨 host 部署时**永远别假设 uid 匹配**。
+
+### Bug F: ciphertextDir 必须 rw 不是 ro
+**症状**: `mkdir /ciphertext/.cpm: read-only file system`
+**根因**: cryptopan 启动时要写 `.cpm/` 子目录（root.json + blobs/），ro mount 不让写。
+**教训**: 之前以为"容器不能误删密文"靠 `:ro`，错了。**ro 反而阻止 sync 工作**。真要保护密文，靠 host 目录权限 + cryptopan 不暴露删除 API。
+
+### 综合经验
+
+1. **CLI 设计**: 同时支持 flag 和位置参数。compose / kubectl / systemd 习惯用 flag。
+2. **容器内 vs host 网络**: bind 0.0.0.0 在容器内 ≠ 在 host 端；分开配置。
+3. **uid 跨平台**: alpine 默认 uid 100，ubuntu/debian 默认 uid 1000，别假设。
+4. **bind mount ro/rw**: 跟应用实际写权限需求走，不是越严越好。
+5. **Docker secrets 不是真的 secret**: compose v2 把它降级成 bind mount；真要保密用 env var + secret manager。
