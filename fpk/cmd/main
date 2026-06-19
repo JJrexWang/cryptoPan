@@ -1,0 +1,228 @@
+#!/bin/bash
+# cryptoPan v0.4.0 sync daemon controller (fpk 入口)
+#
+# v0.4.0 架构：app 以 run-as: package 跑（应用用户 cryptopan），
+#             cmd/main start 调 cryptopan sync（用户态守护进程），
+#             不需要 root/CAP_SYS_ADMIN。
+#
+# fnOS 调用模式：
+#   ./main start   → 后台启动 cryptopan sync 守护进程，exit 0 成功
+#   ./main stop    → 停止守护进程，exit 0 成功
+#   ./main status  → exit 0 运行中，exit 3 未运行
+#   ./main info    → 显示 cryptopan 同步状态
+
+set -euo pipefail
+
+# ─────────────────────────────────────────────────────────────
+# 路径解析
+# ─────────────────────────────────────────────────────────────
+find_cryptopan_binary() {
+    local candidate
+    local candidates=(
+        "${TRIM_PKGEXE:-}"
+        "${TRIM_APPDEST:-}/target/app/bin/cryptopan"
+        "$(cd "$(dirname "$0")" 2>/dev/null && pwd)/../target/app/bin/cryptopan"
+        "/var/apps/cryptopan/target/app/bin/cryptopan"
+        "/vol1/@appcenter/cryptopan/target/app/bin/cryptopan"
+    )
+    for candidate in "${candidates[@]}"; do
+        if [[ -n "$candidate" && -x "$candidate" ]]; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+if [[ -n "${TRIM_PKGEXE:-}" && -x "${TRIM_PKGEXE}" ]]; then
+    BIN="${TRIM_PKGEXE}"
+else
+    BIN="$(find_cryptopan_binary)" || {
+        echo "❌ cryptopan binary 找不到" >&2
+        echo "  TRIM_PKGEXE=${TRIM_PKGEXE:-<unset>}" >&2
+        echo "  TRIM_APPDEST=${TRIM_APPDEST:-<unset>}" >&2
+        echo "  cmd/main 位置: $(cd "$(dirname "$0")" 2>/dev/null && pwd)" >&2
+        exit 1
+    }
+fi
+
+CFG="${TRIM_PKGETC}/cryptopan.yaml"
+LOG_FILE="${TRIM_PKGVAR}/info.log"
+ERROR_LOG="${TRIM_PKGVAR}/error.log"
+PID_FILE="${TRIM_PKGVAR}/cryptopan.pid"
+
+# v0.4.0: 应用用户是 cryptopan（不是 root）
+APP_USER="${TRIM_USERNAME:-cryptopan}"
+
+log()  { echo "$(date '+%Y-%m-%d %H:%M:%S') [main] BIN=$BIN $*" >> "$LOG_FILE"; }
+errlog() { echo "$(date '+%Y-%m-%d %H:%M:%S') [main] BIN=$BIN $*" >> "$ERROR_LOG"; }
+log "cmd/main started (pid=$$)"
+
+# ─────────────────────────────────────────────────────────────
+# 状态查询：检查 cryptopan sync 守护进程是否在跑
+# ─────────────────────────────────────────────────────────────
+is_running() {
+    if [[ ! -f "$PID_FILE" ]]; then
+        return 1
+    fi
+    local pid
+    pid=$(cat "$PID_FILE" 2>/dev/null || true)
+    if [[ -z "$pid" ]]; then
+        return 1
+    fi
+    # 检查进程是否还活着 + 是不是 cryptopan sync
+    if kill -0 "$pid" 2>/dev/null; then
+        local cmd
+        cmd=$(ps -p "$pid" -o comm= 2>/dev/null || echo "")
+        if [[ "$cmd" == "cryptopan" ]]; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# ─────────────────────────────────────────────────────────────
+# start：以应用用户 cryptopan 身份启动 sync 守护进程
+# ─────────────────────────────────────────────────────────────
+start_process() {
+    if is_running; then
+        log "already running (pid=$(cat "$PID_FILE"))"
+        return 0
+    fi
+
+    if [[ ! -f "$CFG" ]]; then
+        errlog "config not found: $CFG"
+        echo "config missing: $CFG (run install again or check wizard)" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+        return 1
+    fi
+
+    log "starting cryptopan sync as user=$APP_USER (cfg=$CFG)"
+
+    # v0.4.0: 切到应用用户跑 cryptopan sync（不需要 root）
+    # 用 runuser（fnOS 有，sudo 没装也能用）
+    if command -v runuser >/dev/null 2>&1; then
+        # runuser 切用户，nohup + & 后台跑
+        nohup runuser -u "$APP_USER" -- "$BIN" sync "$CFG" >> "$LOG_FILE" 2>&1 &
+    elif command -v su >/dev/null 2>&1; then
+        # su 兜底（需要 nologin shell 支持 -s 指定）
+        nohup su -s /bin/sh -c "$BIN sync $CFG" "$APP_USER" >> "$LOG_FILE" 2>&1 &
+    else
+        errlog "runuser/su 都不存在，无法切到应用用户"
+        echo "runuser/su missing — install coreutils or shadow utils" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+        return 1
+    fi
+    local start_pid=$!
+
+    # 轮询检查（最多 5 秒）：cryptopan 进程是否在跑
+    local started=0
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 0.5
+        if kill -0 "$start_pid" 2>/dev/null; then
+            # 还在跑说明 sync 已进入 event loop（不是启动失败立即退出）
+            # 但 runuser 是个 shell wrapper，可能不是 cryptopan 进程
+            # 我们要看实际的 cryptopan sync 进程
+            local cp_pid
+            cp_pid=$(pgrep -f "cryptopan sync $CFG" | head -1 || true)
+            if [[ -n "$cp_pid" ]]; then
+                echo "$cp_pid" > "$PID_FILE"
+                started=1
+                break
+            fi
+        else
+            # 启动进程已退出（失败）
+            break
+        fi
+    done
+
+    if [[ $started -ne 1 ]]; then
+        # 启动失败，dump 日志
+        errlog "sync start failed (timeout or early exit)"
+        tail -30 "$LOG_FILE" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+        # 清理挂住的进程
+        kill -0 "$start_pid" 2>/dev/null && kill -KILL "$start_pid" 2>/dev/null || true
+        pkill -f "cryptopan sync $CFG" 2>/dev/null || true
+        return 1
+    fi
+
+    log "sync ok: pid=$(cat $PID_FILE) user=$APP_USER cfg=$CFG"
+    return 0
+}
+
+# ─────────────────────────────────────────────────────────────
+# stop：停止 sync 守护进程
+# ─────────────────────────────────────────────────────────────
+stop_process() {
+    if ! is_running; then
+        log "not running, nothing to do"
+        rm -f "$PID_FILE"
+        return 0
+    fi
+
+    local pid
+    pid=$(cat "$PID_FILE")
+    log "stopping cryptopan sync (pid=$pid)"
+
+    # 优雅停止（SIGTERM）
+    kill -TERM "$pid" 2>/dev/null || true
+
+    # 等 3 秒
+    local i
+    for i in 1 2 3 4 5 6; do
+        sleep 0.5
+        if ! kill -0 "$pid" 2>/dev/null; then
+            log "stopped cleanly"
+            rm -f "$PID_FILE"
+            return 0
+        fi
+    done
+
+    # 强制停止（SIGKILL）
+    log "force killing pid=$pid"
+    kill -KILL "$pid" 2>/dev/null || true
+    sleep 0.5
+    rm -f "$PID_FILE"
+    return 0
+}
+
+# ─────────────────────────────────────────────────────────────
+# status
+# ─────────────────────────────────────────────────────────────
+status() {
+    if is_running; then
+        return 0
+    fi
+    return 3
+}
+
+# ─────────────────────────────────────────────────────────────
+# dispatcher
+# ─────────────────────────────────────────────────────────────
+case "${1:-}" in
+    start)
+        start_process
+        ;;
+    stop)
+        stop_process
+        ;;
+    status)
+        if status; then
+            echo "cryptopan sync running (pid=$(cat $PID_FILE 2>/dev/null || echo unknown))"
+            exit 0
+        else
+            echo "cryptopan sync not running"
+            exit 3
+        fi
+        ;;
+    info)
+        # 内部命令：dump cryptopan info
+        if command -v runuser >/dev/null 2>&1; then
+            runuser -u "$APP_USER" -- "$BIN" info "$CFG" 2>&1 || true
+        else
+            "$BIN" info "$CFG" 2>&1 || true
+        fi
+        ;;
+    *)
+        echo "usage: $0 {start|stop|status|info}" >&2
+        exit 1
+        ;;
+esac

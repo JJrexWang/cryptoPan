@@ -1,0 +1,20 @@
+{
+    "data-share": {
+        "shares": [
+            {
+                "name": "plaintext",
+                "permission": {
+                    "rw": ["cryptopan"]
+                },
+                "_comment": "v0.4.0: 明文目录（用户读写文件）。cryptopan 进程是 cryptopan 用户，fnOS 应用设置里授权后，cryptopan 可读写此目录。"
+            },
+            {
+                "name": "ciphertext",
+                "permission": {
+                    "rw": ["cryptopan"]
+                },
+                "_comment": "v0.4.0: 密文目录（云盘同步目标）。cryptopan 加密后写到这，fnOS/云盘客户端自动同步上云。用户在应用设置里授权后，cryptopan 可读写此目录。"
+            }
+        ]
+    }
+}

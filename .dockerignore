@@ -1,0 +1,45 @@
+# cryptoPan Docker ignore
+# Keep build context small and reproducible
+
+# Build artifacts
+cryptopan
+*.test
+*.out
+coverage.txt
+
+# Development artifacts
+.git
+.gitignore
+.gitattributes
+.github
+
+# Documentation (kept in repo, but not needed in image)
+docs/
+README.md
+
+# Test/sandbox files
+test-data/
+target/
+scripts/
+logs/
+
+# Local secrets/config
+secrets/
+.env
+.env.*
+*.bak
+*.swp
+*~
+
+# CI/CD
+.deploy/
+deploy/systemd/
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose*.yml
+
+# OS junk
+.DS_Store
+Thumbs.db

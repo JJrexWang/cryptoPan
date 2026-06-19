@@ -1,0 +1,16 @@
+#!/bin/bash
+# 升级后处理
+# - 停服 → 重启（main stop + main start）
+# - 二进制被替换后会自动用新版本
+set -uo pipefail
+
+VAR="${TRIM_PKGVAR}"
+LOG_FILE="${VAR}/info.log"
+
+echo "$(date '+%Y-%m-%d %H:%M:%S') [upgrade_callback] restarting with new binary" >> "$LOG_FILE"
+
+"$TRIM_APPDEST/cmd/main" stop >> "$LOG_FILE" 2>&1 || true
+sleep 1
+"$TRIM_APPDEST/cmd/main" start >> "$LOG_FILE" 2>&1
+
+exit 0

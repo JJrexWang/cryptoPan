@@ -1,0 +1,28 @@
+[
+  {
+    "stepTitle": "确认卸载",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "卸载 <b>cryptoPan</b> 会删除应用二进制和配置，但<b>不会</b>删除密文后端（sourceDir）下的 .cpm/ 目录。<br><br>卸载前请先确认：<br>• 你已备份 masterKey（卸载后无法从应用获取）<br>• 你已停止所有对明文视图的读写"
+      },
+      {
+        "type": "radio",
+        "field": "wizard_uninstall_mode",
+        "label": "数据保留选项",
+        "initValue": "keep",
+        "options": [
+          {"label": "保留密文（推荐）- 重新安装可恢复", "value": "keep"},
+          {"label": "删除密文后端 .cpm/ 目录 - 不可恢复！", "value": "delete"}
+        ],
+        "rules": [
+          {"required": true, "message": "请选择"}
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "<strong style=\"color:#e74c3c\">警告：</strong> 选择删除密文后，<b>所有加密数据将永久丢失，无法恢复</b>。请确认你已备份 masterKey，或确定不再需要这些数据。"
+      }
+    ]
+  }
+]

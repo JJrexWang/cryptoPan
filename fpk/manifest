@@ -1,0 +1,14 @@
+appname=cryptopan
+version=0.4.1
+display_name=cryptoPan
+desc=<p><b>cryptoPan</b> 是云盘加密透传守护进程（v0.4.1 真机验证版）。在飞牛 fnOS 上监听明文目录和密文目录（云盘），双向同步 + 加密/解密，让云盘厂商既读不到内容、也识别不了文件类型。</p><p><b>v0.4.1 真机验证：</b></p><ul><li><b>用户态同步守护进程</b>：fnOS 真机跑通（v0.4.0 跑通后再修）</li><li><b>run-as: package</b>：fnOS 应用中心默认身份</li><li><b>默认密文目录 = /vol02/1000-1-49846327/备份盘/cryptopan</b>（真云盘 fuse.rclone，应用用户可写）</li><li><b>rclone WebDAV EIO retry</b>：v0.3.3 时代 read 偶尔 EIO（云盘同步中），v0.4.1 加 5 次重试</li><li><b>字段重命名</b>：<code>mountPoint</code> → <code>plaintextDir</code>，<code>sourceDir</code> → <code>ciphertextDir</code></li><li><b>双向同步</b>：fsnotify + 60s rescan，500ms debounce</li><li><b>mtime 冲突策略</b>：mtime 较新的胜出</li></ul><p>威胁模型：<b>档位 D</b> —— 只防云盘厂商，不防算法已知攻击者。性能：FUSE 顺序读 ~870 MiB/s；v0.4.0 同步模式性能取决于 fsnotify + 加密（理论瓶颈在磁盘 IO）。</p><p>详细文档：<a href="https://github.com/jjrex/cryptoPan" target="_blank">项目主页</a></p>
+arch=x86_64
+source=thirdparty
+maintainer=jjrex
+maintainer_url=https://github.com/jjrex/cryptoPan
+distributor=jjrex
+distributor_url=https://github.com/jjrex/cryptoPan
+os_min_version=0.9.27
+checkport=false
+disable_authorization_path=false
+changelog=v0.4.1\n\nfnOS 真机验证版：\n1) v0.4.0 装上后：发现 /vol02/1000-1-4f1b2758/cryptopan 是 fnOS trim 服务保护的应用数据沙盒\n   应用用户 cryptopan 写不进实际数据（open O_CREAT 成功但 write EACCES）\n2) v0.4.1 改默认密文目录为 /vol02/1000-1-49846327/备份盘/cryptopan（fuse.rclone 真云盘）\n   那个路径应用用户可写（rclone 默认 0777 + 应用用户在 jjrex:Users 组）\n3) v0.4.1 加 rclone EIO retry 5 次：read root.json/dirs/xxx.json 偶发 EIO（云盘同步中）\n4) v0.4.1 install_callback 改：可写性探测 3 次重试（不是只 touch）\n5) v0.4.1 install_callback 加：自动 chown TRIM_PKGVAR 给应用用户（让 sync 能写 log）\n\nv0.4.1 完整 e2e 在 fnOS 192.168.99.3 通过：\n- 写明文到 /vol1/1000/test → 加密到 /vol02/1000-1-49846327/备份盘/cryptopan\n- Python XOR 字节级解密验证\n- 应用用户 cryptopan (uid 977, gid 901 AppUsers) 跑守护进程\n- 嵌套子目录（subdir/deep/file.txt）的 dirs 索引自动建

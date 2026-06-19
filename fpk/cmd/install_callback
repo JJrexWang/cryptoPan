@@ -1,0 +1,399 @@
+#!/bin/bash
+# cryptoPan v0.4.0 安装后处理（fnOS 应用中心以 root 跑 install_callback）
+# - v0.4.0 重构：从 FUSE mount 改为用户态同步守护进程
+# - run-as: package（普通应用用户 cryptopan 跑 daemon）
+# - install_callback 以 root 跑：建用户、设权限、写 yaml、建明文/密文目录
+# - cmd/main start 以 cryptopan 用户跑 cryptopan sync
+#
+# 关键：app 不需要 root 跑，只需要 install_callback 一次性 root 准备好环境
+
+# v0.3.3+: 必须显式设 UTF-8 locale，否则 grep -E [[:alnum:]] 在 C locale 下不匹配中文路径
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+
+set -uo pipefail
+
+APP_DEST="${TRIM_APPDEST:-/vol1/@appcenter/cryptopan}"
+APP_USER="${TRIM_USERNAME:-cryptopan}"
+APP_GROUP="${TRIM_GROUPNAME:-cryptopan}"
+BIN="${TRIM_PKGEXE:-${APP_DEST}/target/app/bin/cryptopan}"
+ETC="${TRIM_PKGETC}"
+VAR="${TRIM_PKGVAR}"
+
+# fnOS 标准日志路径
+APP_LOG_DIR="/var/log/apps/cryptopan"
+mkdir -p "$APP_LOG_DIR" 2>/dev/null || true
+INSTALL_LOG="${APP_LOG_DIR}/install.log"
+
+# 应用维护日志
+APP_VAR_DIR="${APP_DEST}/var"
+mkdir -p "$APP_VAR_DIR" "$VAR" "$ETC" 2>/dev/null || true
+
+# === 日志函数 ===
+log_err() {
+    local msg="[$(date '+%Y-%m-%d %H:%M:%S')] [install_callback] ERROR: $*"
+    echo "$msg" >> "${VAR}/error.log" 2>/dev/null
+    echo "$msg" >> "$INSTALL_LOG" 2>/dev/null
+    echo "$msg" >> /tmp/cryptopan-install-error.log 2>/dev/null
+}
+
+log_info() {
+    local msg="[$(date '+%Y-%m-%d %H:%M:%S')] [install_callback] $*"
+    echo "$msg" >> "${VAR}/info.log" 2>/dev/null
+    echo "$msg" >> "$INSTALL_LOG" 2>/dev/null
+}
+
+log_warn() {
+    local msg="[$(date '+%Y-%m-%d %H:%M:%S')] [install_callback] WARN: $*"
+    echo "$msg" >> "${VAR}/info.log" 2>/dev/null
+    echo "$msg" >> "$INSTALL_LOG" 2>/dev/null
+}
+
+# === 启动日志 ===
+log_info "===== install_callback START (v0.4.0) ====="
+log_info "PWD=$PWD"
+log_info "APP_DEST=$APP_DEST"
+log_info "APP_USER=$APP_USER APP_GROUP=$APP_GROUP"
+log_info "BIN=$BIN"
+log_info "TRIM_APPDEST=${TRIM_APPDEST:-<unset>}"
+log_info "TRIM_PKGETC=${TRIM_PKGETC:-<unset>}"
+log_info "TRIM_PKGVAR=${TRIM_PKGVAR:-<unset>}"
+log_info "TRIM_PKGEXE=${TRIM_PKGEXE:-<unset>}"
+log_info "TRIM_USERNAME=${TRIM_USERNAME:-<unset>}"
+log_info "TRIM_RUN_USERNAME=${TRIM_RUN_USERNAME:-<unset>}"
+log_info "TRIM_TEMP_LOGFILE=${TRIM_TEMP_LOGFILE:-<unset>}"
+log_info "wizard_key_mode=${wizard_key_mode:-<unset>}"
+log_info "wizard_ciphertext_dir=${wizard_ciphertext_dir:-<unset>}"
+log_info "wizard_plaintext_dir=${wizard_plaintext_dir:-<unset>}"
+log_info "wizard_master_key=${wizard_master_key:-<unset (generate 时为空)}"
+log_info "--- runtime diagnostics ---"
+log_info "whoami=$(whoami 2>&1) uid=$(id -u 2>&1) euid=$(id -u -r 2>&1) groups=$(id -g 2>&1)"
+log_info "HOME=${HOME:-<unset>}"
+log_info "PATH=${PATH:-<unset>}"
+log_info "--- end diagnostics ---"
+
+# === Step 1: 兜底解压 app.tgz ===
+#    install_init 应该已解压到 TRIM_APPDEST/target/app/
+#    如果没解，install_callback 兜底
+TGT_APP="${APP_DEST}/target/app"
+if [[ ! -x "${TGT_APP}/bin/cryptopan" ]]; then
+    SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo "")"
+    APP_TGZ=""
+    for candidate in \
+        "${APP_DEST}/app.tgz" \
+        "${SCRIPT_DIR}/../app.tgz" \
+        "/tmp/appcenter.pack.test/app.tgz" \
+        "${TRIM_PKGETC}/../app.tgz"; do
+        if [[ -f "$candidate" ]]; then
+            APP_TGZ="$candidate"
+            break
+        fi
+    done
+    if [[ -n "$APP_TGZ" ]]; then
+        log_info "app.tgz → ${TGT_APP}（从 $APP_TGZ）"
+        mkdir -p "$TGT_APP"
+        tar -xzf "$APP_TGZ" -C "$TGT_APP" 2>/dev/null || true
+        chmod +x "${TGT_APP}/bin/cryptopan" 2>/dev/null || true
+    else
+        log_err "app.tgz 找不到，install_init 应该已解压"
+    fi
+fi
+
+if [[ ! -x "${TGT_APP}/bin/cryptopan" ]]; then
+    cat > "${TRIM_TEMP_LOGFILE:-/dev/null}" <<EOF
+❌ cryptopan binary 找不到或不可执行
+
+  预期位置: ${TGT_APP}/bin/cryptopan
+  APP_DEST:  $APP_DEST
+  TRIM_APPDEST: ${TRIM_APPDEST:-<unset>}
+
+  可能原因:
+    1. fpk 包没把 binary 打包到 app/bin/
+    2. install_init 阶段解压失败
+    3. 文件权限问题
+EOF
+    log_err "binary not found or not executable: ${TGT_APP}/bin/cryptopan"
+    exit 1
+fi
+log_info "binary OK: ${TGT_APP}/bin/cryptopan"
+
+# === Step 2: 创建应用用户 ===
+#    v0.4.0: app 以应用用户 cryptopan 跑（不需要 root）
+if ! id "$APP_USER" >/dev/null 2>&1; then
+    if command -v useradd >/dev/null 2>&1; then
+        log_info "创建应用用户: $APP_USER"
+        if ! useradd --system --no-create-home --shell /usr/sbin/nologin "$APP_USER" 2>/dev/null; then
+            log_info "useradd 失败，尝试不带 --system"
+            useradd --no-create-home --shell /usr/sbin/nologin "$APP_USER" 2>/dev/null || true
+        fi
+    else
+        log_warn "useradd 命令不存在，跳过用户创建（$APP_USER 应该已存在）"
+    fi
+fi
+APP_UID=$(id -u "$APP_USER" 2>/dev/null || echo "999")
+APP_GID=$(id -g "$APP_USER" 2>/dev/null || echo "999")
+log_info "应用用户: $APP_USER uid=$APP_UID gid=$APP_GID"
+
+# === Step 3: 处理 masterKey ===
+if [[ "${wizard_key_mode:-}" == "manual" ]]; then
+    if [[ -z "${wizard_master_key:-}" ]]; then
+        cat > "${TRIM_TEMP_LOGFILE:-/dev/null}" <<EOF
+❌ 选择「手动填入」但 wizard_master_key 为空
+
+  请重新安装向导，在第 2 步填入 32 位 hex masterKey
+EOF
+        log_err "wizard_master_key 为空（key_mode=manual）"
+        exit 1
+    fi
+    MASTER_KEY="$wizard_master_key"
+    log_info "使用用户填入的 masterKey（前 8 位）: ${MASTER_KEY:0:8}..."
+elif [[ "${wizard_key_mode:-}" == "generate" ]]; then
+    # 自动生成 16 字节 = 32 hex chars
+    if command -v openssl >/dev/null 2>&1; then
+        MASTER_KEY=$(openssl rand -hex 16)
+    else
+        MASTER_KEY=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    fi
+    log_info "生成 masterKey（前 8 位）: ${MASTER_KEY:0:8}..."
+else
+    cat > "${TRIM_TEMP_LOGFILE:-/dev/null}" <<EOF
+❌ wizard_key_mode 未设置
+
+  请重新安装向导，在第 2 步选择「自动生成」或「手动填入」
+EOF
+    log_err "wizard_key_mode 未设置"
+    exit 1
+fi
+
+# === Step 4: 路径校验 ===
+#    v0.4.0 字段名：ciphertextDir / plaintextDir
+CIPHERTEXT_DIR="${wizard_ciphertext_dir:-/vol02/1000-1-49846327/备份盘/cryptopan}"
+PLAINTEXT_DIR="${wizard_plaintext_dir:-/vol1/1000/test}"
+
+# 兼容旧字段名（v0.3.x）
+if [[ -z "${wizard_ciphertext_dir:-}" && -n "${wizard_source_dir:-}" ]]; then
+    CIPHERTEXT_DIR="$wizard_source_dir"
+    log_warn "使用旧字段 wizard_source_dir 作为 ciphertextDir"
+fi
+if [[ -z "${wizard_plaintext_dir:-}" && -n "${wizard_mount_point:-}" ]]; then
+    PLAINTEXT_DIR="$wizard_mount_point"
+    log_warn "使用旧字段 wizard_mount_point 作为 plaintextDir"
+fi
+
+PATH_PATTERN='^/[[:alnum:]/_.@-]+$'
+if ! echo "$CIPHERTEXT_DIR" | grep -qE "$PATH_PATTERN"; then
+    cat > "${TRIM_TEMP_LOGFILE:-/dev/null}" <<EOF
+❌ ciphertextDir 格式错: $CIPHERTEXT_DIR
+
+  必须是绝对路径（以 / 开头），可包含 @ - _ . 数字字母
+EOF
+    log_err "ciphertextDir 格式错: $CIPHERTEXT_DIR"
+    exit 1
+fi
+if ! echo "$PLAINTEXT_DIR" | grep -qE "$PATH_PATTERN"; then
+    cat > "${TRIM_TEMP_LOGFILE:-/dev/null}" <<EOF
+❌ plaintextDir 格式错: $PLAINTEXT_DIR
+
+  必须是绝对路径（以 / 开头），可包含 @ - _ . 数字字母
+EOF
+    log_err "plaintextDir 格式错: $PLAINTEXT_DIR"
+    exit 1
+fi
+if [[ "$CIPHERTEXT_DIR" == "$PLAINTEXT_DIR" ]]; then
+    cat > "${TRIM_TEMP_LOGFILE:-/dev/null}" <<EOF
+❌ ciphertextDir 和 plaintextDir 不能相同: $PLAINTEXT_DIR
+EOF
+    log_err "两个目录相同: $CIPHERTEXT_DIR"
+    exit 1
+fi
+log_info "ciphertextDir=$CIPHERTEXT_DIR"
+log_info "plaintextDir=$PLAINTEXT_DIR"
+
+CIPHERTEXT_PARENT=$(dirname "$CIPHERTEXT_DIR")
+PLAINTEXT_PARENT=$(dirname "$PLAINTEXT_DIR")
+
+# 辅助函数：创建目录 + 详细错误捕获
+create_dir_or_die() {
+    local dir="$1"
+    local label="$2"
+    if [[ -d "$dir" ]]; then
+        return 0
+    fi
+    log_info "创建 $label 目录: $dir"
+    local mkdir_err
+    mkdir_err=$(mkdir -p "$dir" 2>&1) || {
+        local current_user
+        current_user=$(whoami 2>/dev/null || echo "<unknown>")
+        local current_uid
+        current_uid=$(id -u 2>/dev/null || echo "<unknown>")
+
+        cat > "${TRIM_TEMP_LOGFILE:-/dev/null}" <<EOF
+❌ 无法创建 $label 目录: $dir
+
+  mkdir 错误: ${mkdir_err:-<empty>}
+  whoami: $current_user uid: $current_uid
+  HOME: ${HOME:-<unset>}
+
+  可能原因:
+    1. install_callback 没以 root 跑（fnOS 第三方应用默认限制）
+    2. 父目录是只读 bind mount
+    3. SELinux / AppArmor 限制
+
+  推荐路径（向导第 3 步可改）:
+    /vol1/1000/test            (普通用户路径)
+    /vol1/1000/cryptopan/data  (用户主目录下)
+    /var/apps/cryptopan/vault  (应用自带路径)
+
+  详细错误日志: $INSTALL_LOG
+EOF
+        log_err "无法创建 $label 目录: $dir"
+        log_err "  mkdir error: $mkdir_err"
+        exit 1
+    }
+    return 0
+}
+
+# ciphertextDir 父目录必须存在（云盘/外部挂载点，用户已建）
+if [[ ! -d "$CIPHERTEXT_PARENT" ]]; then
+    cat > "${TRIM_TEMP_LOGFILE:-/dev/null}" <<EOF
+❌ ciphertextDir 父目录不存在: $CIPHERTEXT_PARENT
+
+  请先在 fnOS 文件管理器创建父目录（云盘挂载或本地目录）
+EOF
+    log_err "ciphertextDir 父目录不存在: $CIPHERTEXT_PARENT"
+    exit 1
+fi
+
+# plaintextDir 父目录自动创建（如果不存在）
+create_dir_or_die "$PLAINTEXT_PARENT" "plaintextDir 父目录"
+
+# === Step 5: 创建 ciphertextDir + .cpm 内部结构 ===
+create_dir_or_die "$CIPHERTEXT_DIR" "ciphertextDir"
+chmod 755 "$CIPHERTEXT_DIR"
+chown "$APP_USER:$APP_USER" "$CIPHERTEXT_DIR" 2>/dev/null || \
+    chown "$APP_USER" "$CIPHERTEXT_DIR" 2>/dev/null || true
+mkdir -p "${CIPHERTEXT_DIR}/.cpm/blobs" "${CIPHERTEXT_DIR}/.cpm/dirs" 2>/dev/null || {
+    log_warn "无法创建 .cpm 子目录（可能没写权限）"
+}
+if [[ -d "${CIPHERTEXT_DIR}/.cpm" ]]; then
+    chown -R "$APP_USER:$APP_USER" "${CIPHERTEXT_DIR}/.cpm" 2>/dev/null || true
+    chmod -R u+rwX,g+rwX,o+rX "${CIPHERTEXT_DIR}/.cpm" 2>/dev/null || true
+fi
+
+# === Step 6: 创建 plaintextDir ===
+create_dir_or_die "$PLAINTEXT_DIR" "plaintextDir"
+chmod 755 "$PLAINTEXT_DIR"
+chown "$APP_USER:$APP_USER" "$PLAINTEXT_DIR" 2>/dev/null || \
+    chown "$APP_USER" "$PLAINTEXT_DIR" 2>/dev/null || true
+
+# === Step 7: sourceDir 可写性探测（cryptopan 用户身份） ===
+#    重要：fnOS trim 服务会保护 /vol02/1000-1-4f1b2758/* 这种「应用数据沙盒」，
+#    应用用户 cryptopan 写不进实际数据（open 创建空文件 OK，但 write 返回 EACCES）。
+#    可用路径：/vol1/1000/*（本地用户路径）、/vol02/1000-1-49846327/备份盘（真云盘 fuse.rclone）
+#    不可用：/vol02/1000-1-4f1b2758/*（fnOS 沙盒）
+PROBE_FILE="${CIPHERTEXT_DIR}/.cpm_write_probe_$$"
+write_test_ok=0
+if command -v runuser >/dev/null 2>&1; then
+    for try in 1 2 3; do
+        if runuser -u "$APP_USER" -- sh -c "echo probe > '$PROBE_FILE' 2>/dev/null && cat '$PROBE_FILE' >/dev/null 2>&1 && rm -f '$PROBE_FILE'" 2>/dev/null; then
+            write_test_ok=1
+            break
+        fi
+        sleep 1
+    done
+    if [[ $write_test_ok -ne 1 ]]; then
+        log_warn "ciphertextDir 应用用户 $APP_USER 写探测失败（3 次重试都失败）"
+        log_warn "常见原因："
+        log_warn "  1. ciphertextDir 在 fnOS 应用数据沙盒（/vol02/1000-1-4f1b2758/*）"
+        log_warn "     trim 服务拦截非 trim-app 的写"
+        log_warn "  2. ciphertextDir 在只读文件系统"
+        log_warn "  3. ciphertextDir 父目录不可写"
+        log_warn "推荐路径："
+        log_warn "  /vol1/1000/<dir>            本地用户路径"
+        log_warn "  /vol02/1000-1-49846327/备份盘/<dir>  真云盘（rclone WebDAV）"
+        log_warn "  /var/apps/cryptopan/<dir>    应用自带路径"
+        log_warn "安装继续，但同步守护进程可能启动失败"
+    else
+        log_info "ciphertextDir 可写性 OK（应用用户 $APP_USER）"
+    fi
+else
+    log_warn "runuser 命令不存在，跳过可写性探测"
+fi
+
+# === Step 8: app 目录权限准备 ===
+chown -R "$APP_USER:$APP_USER" "$APP_VAR_DIR" 2>/dev/null || \
+    chown -R "$APP_USER" "$APP_VAR_DIR" 2>/dev/null || true
+chmod 775 "$APP_VAR_DIR"
+
+# binary 必须可被应用用户执行
+chmod 755 "${TGT_APP}/bin/cryptopan" 2>/dev/null || true
+chown "$APP_USER:$APP_USER" "${TGT_APP}/bin/cryptopan" 2>/dev/null || true
+
+# fnOS TRIM_PKGVAR 目录要 chown 给应用用户（否则 sync 守护进程写不进 log）
+PKGVAR_DIR="${TRIM_PKGVAR:-/vol1/@appdata/cryptopan}"
+if [[ -d "$PKGVAR_DIR" ]]; then
+    chown -R "$APP_USER:$APP_USER" "$PKGVAR_DIR" 2>/dev/null || \
+        chown -R "$APP_USER" "$PKGVAR_DIR" 2>/dev/null || true
+    chmod 775 "$PKGVAR_DIR" 2>/dev/null || true
+fi
+
+# === Step 9: 写 cryptopan.yaml ===
+LOG_PATH="${APP_VAR_DIR}/cryptopan.log"
+cat > "$ETC/cryptopan.yaml" <<EOF
+masterKey: "$MASTER_KEY"
+ciphertextDir: "$CIPHERTEXT_DIR"
+plaintextDir: "$PLAINTEXT_DIR"
+logFile: "$LOG_PATH"
+sync:
+  debounceMs: 500
+  conflictPolicy: mtime-newer-wins
+  scanIntervalSeconds: 60
+EOF
+chmod 600 "$ETC/cryptopan.yaml"
+chown "$APP_USER:$APP_USER" "$ETC/cryptopan.yaml" 2>/dev/null || true
+
+# === Step 10: 不写 sudoers（v0.4.0 不需要） ===
+#    v0.4.0: app 以 run-as: package 跑（应用用户 cryptopan），
+#    不需要 CAP_SYS_ADMIN（fsnotify + 用户态加密同步）。
+#    install_callback 已 root 准备好所有环境，app 直接以 cryptopan 身份跑。
+log_info "v0.4.0: 不需要 sudoers（app 以应用用户 cryptopan 跑）"
+
+# === Step 11: 不做首次同步（避免 install_callback 阻塞） ===
+#    原因：sync 守护进程是常驻的，启动会阻塞 install_callback。
+#    fnOS 应用中心钩子有超时限制。
+#    职责划分：
+#      install_callback: 准备环境（建用户、写 yaml、建目录）
+#      cmd/main start:    启动同步守护进程（用户点"启动"才触发）
+log_info "首次同步跳过（由 cmd/main start 负责）"
+
+# === Step 12: 不需要 cap_sys_admin（v0.4.0 用户态运行） ===
+#    cmd/main start 调 cryptopan sync（普通用户权限即可）
+
+# === 完成 ===
+log_info "===== install_callback SUCCESS: plaintext=$PLAINTEXT_DIR ciphertext=$CIPHERTEXT_DIR ====="
+
+cat > "${TRIM_TEMP_LOGFILE:-/dev/null}" <<EOF
+✅ cryptoPan v0.4.0 安装成功！
+
+🔑 你的 masterKey（请立即备份到密码管理器 + 加密 U 盘 + 纸质打印）：
+   $MASTER_KEY
+
+📁 配置：$ETC/cryptopan.yaml
+📁 密文目录（云盘）：$CIPHERTEXT_DIR
+📁 明文目录（你的访问点）：$PLAINTEXT_DIR
+👤 应用用户：$APP_USER (uid=$APP_UID)
+
+📖 使用：
+   1. 在 fnOS 应用中心找到 cryptopan，点「启动」
+   2. 启动后到明文目录 $PLAINTEXT_DIR 读写文件
+   3. 文件会自动加密 → 密文目录 → 飞牛云盘同步
+   4. 云盘同步回新文件时自动解密到明文目录
+
+⚠️  v0.4.0 架构变化：
+   - 不再需要 FUSE mount
+   - 不再需要 sudoers
+   - cryptopan 以应用用户 $APP_USER (uid=$APP_UID) 身份跑
+   - 两个目录的双向同步有 500ms debounce + 60s rescan
+
+🔍 排查：日志在 $INSTALL_LOG 和 ${APP_VAR_DIR}/cryptopan.log
+EOF

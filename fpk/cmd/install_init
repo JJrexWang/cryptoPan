@@ -1,0 +1,71 @@
+#!/bin/bash
+# cryptoPan install_init（fnOS 应用中心 root 跑）
+# 只做基本环境检查；app.tgz 解压交给 install_callback
+set -uo pipefail
+
+ERRORS=0
+
+# 1. /dev/fuse 设备
+if [[ ! -e /dev/fuse ]]; then
+    echo "❌ /dev/fuse 不存在" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    exit 1
+fi
+
+# 2. fusermount3
+if ! command -v fusermount3 >/dev/null 2>&1 && ! command -v fusermount >/dev/null 2>&1; then
+    echo "⚠️  未找到 fusermount3" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    ERRORS=$((ERRORS+1))
+fi
+
+# 3. useradd 存在
+if ! command -v useradd >/dev/null 2>&1; then
+    echo "⚠️  useradd 不存在（应用用户创建可能失败）" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    ERRORS=$((ERRORS+1))
+fi
+
+# 4. visudo 存在
+if ! command -v visudo >/dev/null 2>&1; then
+    echo "⚠️  visudo 不存在" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    ERRORS=$((ERRORS+1))
+fi
+
+# 5. 兜底：尝试解压 app.tgz（如果 fpk 临时目录有）
+#    install_callback 会再兜底一次。
+#    多重策略：$0 推导 → 已知路径 → TRIM_PKGETC 同级
+APP_DEST="${TRIM_APPDEST:-/vol1/@appcenter/cryptopan}"
+TGT_APP="${APP_DEST}/target/app"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd || echo "")"
+FPK_TMP_CANDIDATES=(
+    "${SCRIPT_DIR}/../app.tgz"            # $0 推导
+    "/tmp/appcenter.pack.test/app.tgz"   # 已知测试路径
+    "${TRIM_PKGETC}/../app.tgz"            # TRIM_PKGETC 同级
+    "${APP_DEST}/app.tgz"                 # TRIM_APPDEST 根
+)
+
+APP_TGZ=""
+for candidate in "${FPK_TMP_CANDIDATES[@]}"; do
+    if [[ -f "$candidate" ]]; then
+        APP_TGZ="$candidate"
+        break
+    fi
+done
+
+# 6. 如果有 app.tgz 且二进制还没解压，解压
+if [[ -n "$APP_TGZ" && ! -x "${TGT_APP}/bin/cryptopan" ]]; then
+    echo "📦 解压 $APP_TGZ → $TGT_APP" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    mkdir -p "$TGT_APP"
+    if tar -xzf "$APP_TGZ" -C "$TGT_APP" 2>>"${TRIM_TEMP_LOGFILE:-/dev/null}"; then
+        chmod +x "${TGT_APP}/bin/cryptopan" 2>/dev/null || true
+        echo "✅ app.tgz 解压成功" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+    else
+        echo "⚠️ install_init 解压失败（install_callback 会再试）" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+        # 不 exit 1，让 install_callback 接手
+    fi
+fi
+
+if [[ $ERRORS -gt 0 ]]; then
+    echo "⚠️  $ERRORS 项可选检查未通过，安装继续" >> "${TRIM_TEMP_LOGFILE:-/dev/null}"
+fi
+
+exit 0

@@ -1,0 +1,38 @@
+# cryptoPan .gitignore
+
+# === Build artifacts ===
+cryptopan
+fpk/app/bin/cryptopan
+fpk/cryptopan*.fpk
+target/
+
+# === Runtime generated ===
+logs/cron-*.log
+*.log
+
+# === Backup / scratch ===
+*.bak
+*.tmp
+scripts/e2e_test.sh.fuse.bak
+
+# === Local config / secrets (never commit) ===
+.env
+secrets/
+*.key
+*.pem
+
+# === Test scratch ===
+test-data/
+/tmp/cpm-*
+
+# === Editor / OS ===
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Allow .env.example to be committed
+!.env.example

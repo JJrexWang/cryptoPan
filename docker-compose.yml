@@ -1,0 +1,67 @@
+# cryptoPan docker-compose
+#
+# Usage:
+#   1. Copy this file + .env.example to a deploy directory
+#   2. Edit .env (paths + key file location)
+#   3. docker compose pull && docker compose up -d
+#   4. docker compose logs -f   # verify
+#
+# Cross-platform: works on Ubuntu, fnOS, Synology, ZSpace, unRAID, etc.
+# The image (ghcr.io/jjrex/cryptopan:0.5.0) is multi-arch
+# (linux/amd64 + linux/arm64) — Docker auto-pulls the right one.
+
+version: "3.8"
+
+services:
+  cryptopan:
+    image: ghcr.io/jjrex/cryptopan:0.5.0
+    container_name: cryptopan
+
+    # Restart policy: always come back unless explicitly stopped
+    restart: unless-stopped
+
+    # Mount the master key as a Docker secret
+    # (more secure than env vars — not visible in `docker inspect`)
+    secrets:
+      - master_key
+
+    volumes:
+      # Bind mount ciphertext source (cloud drive / any directory)
+      # :ro = read-only inside the container (defense in depth)
+      - type: bind
+        source: ${CRYPTOPAN_CIPHERTEXT_DIR:?CRYPTOPAN_CIPHERTEXT_DIR must be set in .env}
+        target: /ciphertext
+        read_only: true
+
+      # Bind mount plaintext vault (host-side readable, container writable)
+      - type: bind
+        source: ${CRYPTOPAN_PLAINTEXT_DIR:?CRYPTOPAN_PLAINTEXT_DIR must be set in .env}
+        target: /plaintext
+
+    environment:
+      - TZ=${TZ:-UTC}
+
+    # Default CMD from Dockerfile: sync --config /etc/cryptopan/cryptopan.yaml
+    command: ["sync", "--config", "/etc/cryptopan/cryptopan.yaml"]
+
+    # Health check (validates sync daemon + masterKeyFile readable)
+    healthcheck:
+      test: ["CMD", "cryptopan", "info", "--config", "/etc/cryptopan/cryptopan.yaml"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    # Resource limits (cryptoPan is light — 256M is plenty)
+    mem_limit: 256m
+    pids_limit: 100
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+secrets:
+  master_key:
+    file: ${CRYPTOPAN_KEY_FILE:?CRYPTOPAN_KEY_FILE must be set in .env}

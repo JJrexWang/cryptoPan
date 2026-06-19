@@ -1,0 +1,95 @@
+[
+  {
+    "stepTitle": "欢迎使用 cryptoPan",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "<b>cryptoPan v0.4.0</b> 是云盘加密同步守护进程。在飞牛 fnOS 上：<ul><li>监听<b>明文目录</b>（你日常访问），文件变化自动加密写到<b>密文目录</b>（云盘）</li><li>监听<b>密文目录</b>（云盘同步回来的新文件），自动解密到<b>明文目录</b></li><li>不需要 FUSE mount，普通应用用户即可跑</li></ul><b>威胁模型：</b>档位 D（XOR 混淆，只防云盘厂商，不防算法已知攻击者）。如果需要正经加密，请用 AES-GCM 替代。详细文档：<a href=\"https://github.com/jjrex/cryptoPan\" target=\"_blank\">项目主页</a>"
+      },
+      {
+        "type": "switch",
+        "field": "wizard_agree_terms",
+        "label": "我已知晓威胁模型档位 D（XOR 混淆，非强加密），继续安装",
+        "rules": [
+          {"required": true, "message": "请勾选确认"}
+        ]
+      }
+    ]
+  },
+  {
+    "stepTitle": "生成或填入 masterKey",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "masterKey 是密文的唯一钥匙。<b>丢了就全完，无法恢复。</b><br>建议：填入后立即备份到密码管理器、加密 U 盘、纸质打印三处。"
+      },
+      {
+        "type": "radio",
+        "field": "wizard_key_mode",
+        "label": "Key 来源",
+        "initValue": "generate",
+        "options": [
+          {"label": "自动生成（推荐）", "value": "generate"},
+          {"label": "手动填入已有 key", "value": "manual"}
+        ],
+        "rules": [
+          {"required": true, "message": "请选择 key 来源"}
+        ]
+      },
+      {
+        "type": "password",
+        "field": "wizard_master_key",
+        "label": "masterKey（32 位 hex 字符 = 16 字节）",
+        "rules": [
+          {
+            "pattern": "^[0-9a-fA-F]{32}$",
+            "message": "必须是 32 个十六进制字符（0-9, a-f, A-F）"
+          }
+        ],
+        "_comment": "只有选择「手动填入」时才校验此字段"
+      }
+    ]
+  },
+  {
+    "stepTitle": "选择目录",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "<b>明文目录（plaintextDir）</b>：你日常读写的文件目录。v0.4.0+ 默认 <code>/vol1/1000/test</code>（普通用户路径，install_callback 会自动创建并 chown 给 cryptopan 用户）。你可以在下面改成任意普通用户可访问的路径，如 <code>/vol1/1000/我的密文</code>。<br><br><b>密文目录（ciphertextDir）</b>：加密数据的存储目录。v0.4.0+ 默认 <code>/vol02/1000-1-4f1b2758/cryptopan</code>（fnOS 给 cryptopan 分配的应用数据目录，会自动同步上云盘）。如果你想直接写到 rclone 云盘挂载点，路径如 <code>/vol02/1000-1-49846327/备份盘/cryptopan</code>。<br><br><b>路径规则：</b><ul><li>必须是绝对路径（以 / 开头）</li><li>两个目录不能相同</li><li>含 <code>@ - _ .</code> 等符号合法（含中文路径需 fnOS locale 是 C.UTF-8，v0.3.3+ 已修复）</li><li>明文目录如果不存在，install_callback 会自动创建</li><li>密文目录如果不存在，请先在 fnOS 创建（云盘挂载或本地目录都行）</li></ul><br>安装后这两个路径都会出现在应用设置页面，可随时修改。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_ciphertext_dir",
+        "label": "密文目录（云盘）",
+        "initValue": "/vol02/1000-1-49846327/备份盘/cryptopan",
+        "rules": [
+          {"required": true, "message": "请输入密文目录路径"},
+          {"pattern": "^/[a-zA-Z0-9/_@.\\-\\u4e00-\\u9fa5]+$", "message": "必须是绝对路径（可包含 @ - _ . 中文/数字字母）"}
+        ]
+      },
+      {
+        "type": "text",
+        "field": "wizard_plaintext_dir",
+        "label": "明文目录（你读写文件的本地路径）",
+        "initValue": "/vol1/1000/test",
+        "rules": [
+          {"required": true, "message": "请输入明文目录路径"},
+          {"pattern": "^/[a-zA-Z0-9/_@.\\-\\u4e00-\\u9fa5]+$", "message": "必须是绝对路径（可包含 @ - _ . 中文/数字字母）"}
+        ]
+      }
+    ]
+  },
+  {
+    "stepTitle": "确认",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "<b>下一步会发生：</b><ol><li>系统创建 cryptopan 应用用户（uid 977，普通用户身份）</li><li>安装 cryptopan 二进制到应用目录</li><li>生成 cryptopan.yaml 配置到 etc 目录（masterKey + 两个目录）</li><li>创建明文目录（如不存在）+ chown 给 cryptopan 用户</li><li>密文目录准备（建 .cpm/blobs 等子目录）</li><li>装完后到应用中心点「启动」才会开始同步守护进程</li></ol><b>v0.4.0 特性：</b>不需要 sudoers、不需要 FUSE mount、普通应用用户即可运行。"
+      },
+      {
+        "type": "tips",
+        "helpText": "<b>重要提醒：</b><ul><li>安装完成后，masterKey 仍可在应用设置页面查看（请尽快备份）</li><li>同步守护进程启动后会在明文和密文目录间自动同步</li><li>如果中途失败，查看 /var/log/apps/cryptopan/install.log</li><li>应用停止后数据仍保留，重启可恢复同步</li></ul>"
+      }
+    ]
+  }
+]

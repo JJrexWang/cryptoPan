@@ -1,0 +1,49 @@
+#!/bin/bash
+# 卸载后处理（v0.3.0: app 以 root 跑）
+# - 卸载 mount（如果还在挂）
+# - v0.3.0: 不再删 sudoers（v0.3.0 根本没写）
+# - 如果用户选了 delete，删密文后端 .cpm/
+set -uo pipefail
+
+APP_USER="${TRIM_USERNAME:-cryptopan}"
+APP_GROUP="${TRIM_GROUPNAME:-cryptopan}"
+BIN="${TRIM_PKGEXE}"
+ETC="${TRIM_PKGETC}"
+VAR="${TRIM_PKGVAR}"
+LOG_FILE="${VAR}/info.log"
+ERROR_LOG="${VAR}/error.log"
+
+# 1. 卸载 mount（如果还挂着）
+CFG="$ETC/cryptopan.yaml"
+if [[ -f "$CFG" ]]; then
+    MOUNT_POINT=$(grep -E '^mountPoint:' "$CFG" | sed -E 's/^mountPoint:[[:space:]]*"?([^"]+)"?.*/\1/')
+    if [[ -n "$MOUNT_POINT" ]] && mountpoint -q "$MOUNT_POINT" 2>/dev/null; then
+        echo "unmounting $MOUNT_POINT" >> "$LOG_FILE"
+        "$BIN" unmount "$MOUNT_POINT" >> "$LOG_FILE" 2>&1 || true
+    fi
+fi
+
+# 2. v0.3.0: 不删 sudoers（v0.3.0 不再写 sudoers）
+#    保留 v0.2.x 的 sudoers 清理代码以兼容升级（如果存在就删）
+SUDOERS_FILE="/etc/sudoers.d/${APP_USER}"
+if [[ -f "$SUDOERS_FILE" ]]; then
+    echo "found legacy v0.2.x sudoers, removing: $SUDOERS_FILE" >> "$LOG_FILE"
+    rm -f "$SUDOERS_FILE"
+fi
+
+# 3. 处理密文后端
+if [[ "${wizard_uninstall_mode:-keep}" == "delete" ]]; then
+    if [[ -f "$CFG" ]]; then
+        SOURCE_DIR=$(grep -E '^sourceDir:' "$CFG" | sed -E 's/^sourceDir:[[:space:]]*"?([^"]+)"?.*/\1/')
+        if [[ -n "$SOURCE_DIR" && -d "$SOURCE_DIR/.cpm" ]]; then
+            echo "deleting $SOURCE_DIR/.cpm (user requested)" >> "$LOG_FILE"
+            rm -rf "$SOURCE_DIR/.cpm"
+        fi
+    fi
+fi
+
+# 4. 删 cryptopan.yaml
+rm -f "$ETC/cryptopan.yaml"
+
+echo "cryptoPan uninstall complete (mode=${wizard_uninstall_mode:-keep})" >> "$LOG_FILE"
+exit 0

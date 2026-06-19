@@ -1,0 +1,18 @@
+# cryptoPan default config (inside Docker container)
+#
+# ciphertextDir / plaintextDir are fixed paths inside the container.
+# Host paths are bind-mounted in docker-compose.yml.
+#
+# masterKey is loaded from /run/secrets/master.key at startup
+# (see internal/config/config.go: MasterKeyFile).
+
+masterKeyFile: /run/secrets/master.key
+
+ciphertextDir: /ciphertext
+plaintextDir:  /plaintext
+logFile: /var/log/cryptopan/cryptopan.log
+
+sync:
+  debounceMs: 500
+  conflictPolicy: mtime-newer-wins
+  scanIntervalSeconds: 60

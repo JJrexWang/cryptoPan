@@ -1,0 +1,6 @@
+{
+    "defaults": {
+        "run-as": "package"
+    },
+    "_comment_v0_4_0": "v0.4.0 架构变更：从 FUSE mount 改为用户态同步守护进程。app 以应用用户 cryptopan (uid 977) 身份跑，不需要 root/CAP_SYS_ADMIN。fsnotify + 加密同步都是用户态操作，fnOS 第三方 fpk 默认 run-as: package 即可。"
+}

@@ -1,0 +1,67 @@
+#!/bin/bash
+# 配置变更后处理（应用用户跑）
+# - 用户在 fnOS 应用设置页面改了 wizard 字段后触发
+# - 重新生成 cryptopan.yaml
+# - 重启服务（stop + start）
+set -uo pipefail
+
+APP_USER="${TRIM_USERNAME:-cryptopan}"
+BIN="${TRIM_PKGEXE}"
+ETC="${TRIM_PKGETC}"
+VAR="${TRIM_PKGVAR}"
+LOG_FILE="${VAR}/info.log"
+
+mkdir -p "$VAR"
+
+# 1. 解析新的 wizard 值
+MASTER_KEY=""
+if [[ "${wizard_key_mode:-generate}" == "generate" ]]; then
+    MASTER_KEY="$("$BIN" genkey -bytes 16)"
+else
+    MASTER_KEY="${wizard_master_key:-}"
+fi
+
+if [[ ! "$MASTER_KEY" =~ ^[0-9a-fA-F]{32}$ ]]; then
+    echo "❌ config: masterKey 格式错误" > "$TRIM_TEMP_LOGFILE"
+    exit 1
+fi
+
+SOURCE_DIR="${wizard_source_dir:-/vol1000/cloud/aliyun}"
+MOUNT_POINT="${wizard_mount_point:-/vol1/@apphome/cryptopan/vault}"
+LOG_PATH="${VAR}/cryptopan.log"
+
+# 2. 写新配置（保留旧值作为 last-known-good 备份）
+if [[ -f "$ETC/cryptopan.yaml" ]]; then
+    cp "$ETC/cryptopan.yaml" "$ETC/cryptopan.yaml.bak.$(date +%s)" 2>/dev/null || true
+fi
+
+cat > "$ETC/cryptopan.yaml" <<EOF
+masterKey: "$MASTER_KEY"
+sourceDir: "$SOURCE_DIR"
+mountPoint: "$MOUNT_POINT"
+logFile: "$LOG_PATH"
+fuse:
+  allowOther: false
+  uid: 0
+  gid: 0
+  readOnly: false
+EOF
+chmod 600 "$ETC/cryptopan.yaml"
+
+# 3. 重启：先 stop 再 start
+echo "$(date '+%Y-%m-%d %H:%M:%S') [config_callback] reconfig, restarting" >> "$LOG_FILE"
+"$TRIM_APPDEST/cmd/main" stop >> "$LOG_FILE" 2>&1 || true
+sleep 1
+"$TRIM_APPDEST/cmd/main" start >> "$LOG_FILE" 2>&1
+
+cat > "$TRIM_TEMP_LOGFILE" <<EOF
+✅ 配置已更新并重启
+
+🔑 新 masterKey（注意：旧 key 写入的密文需要旧 key 才能解密）：
+   $MASTER_KEY
+
+📁 密文后端：$SOURCE_DIR
+📁 明文视图：$MOUNT_POINT
+EOF
+
+exit 0
