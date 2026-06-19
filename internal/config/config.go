@@ -39,6 +39,12 @@ type Config struct {
 	MountPoint string `yaml:"mountPoint"`
 	LogFile    string `yaml:"logFile"`
 	Sync       SyncOpts `yaml:"sync"`
+	Web        WebOpts  `yaml:"web"`
+}
+
+type WebOpts struct {
+	Bind string `yaml:"bind"` // listen address, e.g. "127.0.0.1" or "0.0.0.0"
+	Port int    `yaml:"port"` // HTTP port (default 8080)
 }
 
 type SyncOpts struct {
@@ -124,6 +130,13 @@ func (c *Config) Normalize() (*Config, error) {
 	}
 	if c.Sync.ScanIntervalSeconds == 0 {
 		c.Sync.ScanIntervalSeconds = 60
+	}
+	// Web defaults
+	if c.Web.Bind == "" {
+		c.Web.Bind = "127.0.0.1"
+	}
+	if c.Web.Port == 0 {
+		c.Web.Port = 8080
 	}
 	return c, nil
 }

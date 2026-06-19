@@ -1,7 +1,7 @@
 # cryptoPan .gitignore
 
 # === Build artifacts ===
-cryptopan
+/cryptopan
 fpk/app/bin/cryptopan
 fpk/cryptopan*.fpk
 target/

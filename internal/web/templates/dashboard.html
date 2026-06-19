@@ -1,0 +1,67 @@
+{{define "dashboard-body"}}
+<h2>Status</h2>
+<div class="grid">
+  <div class="stat">
+    <div class="label">Daemon</div>
+    <div class="value">{{if .Status.Running}}<span class="status-ok">Running</span>{{else}}<span class="status-bad">Stopped</span>{{end}}</div>
+    <div class="sub">uptime: {{.Status.UptimeSeconds}}s</div>
+  </div>
+  <div class="stat">
+    <div class="label">Plaintext Files</div>
+    <div class="value">{{.Status.PlaintextFiles}}</div>
+    <div class="sub">{{humanBytes .Status.TotalPlaintextBytes}}</div>
+  </div>
+  <div class="stat">
+    <div class="label">Ciphertext Blobs</div>
+    <div class="value">{{.Status.CiphertextBlobs}}</div>
+    <div class="sub">{{humanBytes .Status.TotalCiphertextBytes}}</div>
+  </div>
+  <div class="stat">
+    <div class="label">Push / Pull / Del</div>
+    <div class="value">{{.Status.PushCount}} / {{.Status.PullCount}} / {{.Status.DeleteCount}}</div>
+    <div class="sub">rescans: {{.Status.RescanCount}}</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Configuration</h2>
+  <div class="kv">
+    <div class="k">Plaintext</div><div class="v">{{.Status.PlaintextDir}}</div>
+    <div class="k">Ciphertext</div><div class="v">{{.Status.CiphertextDir}}</div>
+    <div class="k">Started</div><div class="v">{{fmtTime .Status.StartedAt}}</div>
+  </div>
+  <div style="margin-top:12px">
+    <form method="POST" action="/rescan" class="inline" onsubmit="return triggerRescan(this)">
+      <button type="submit">Trigger Rescan</button>
+    </form>
+  </div>
+</div>
+
+{{if .Status.LastError}}
+<div class="card" style="border-color: var(--red);">
+  <h2 style="margin-top:0; color: var(--red)">Last Error</h2>
+  <div class="muted" style="font-size:12px">{{fmtTime .Status.LastErrorAt}}</div>
+  <pre style="margin:8px 0 0; white-space: pre-wrap;">{{.Status.LastError}}</pre>
+</div>
+{{end}}
+
+<h2>Recent Events</h2>
+<div class="card" style="padding: 0;">
+{{if .RecentLogs}}
+{{range .RecentLogs}}
+<div class="log {{.Level}}"><span class="time">{{.Time}}</span><span class="level">{{.Level}}</span>{{.Message}}</div>
+{{end}}
+{{else}}
+<div class="empty">No events yet.</div>
+{{end}}
+</div>
+
+<script>
+function triggerRescan(f) {
+  fetch('/rescan', {method:'POST'}).then(r => {
+    if (r.ok) { location.reload(); }
+  });
+  return false;
+}
+</script>
+{{end}}

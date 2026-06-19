@@ -160,6 +160,7 @@ cryptoPan/
 | `genkey [-bytes N]` | 生成随机 hex key，默认 16 字节 | ✅ |
 | `init <configDir> --key <hex> --ciphertext <dir> --plaintext <dir>` | 生成 config.yaml | ✅ |
 | `sync <configPath>` | **v0.4.0+ 启动双向同步守护进程**（userspace，不需要 FUSE） | ✅ 推荐 |
+| `serve <configPath> [--port 8080] [--bind 127.0.0.1] [--web-user X --web-password Y]` | **v0.6.0+ 启动 sync + Web UI**（单进程） | ✅ 推荐（Docker） |
 | `mount <configPath>` | v0.1-v0.3 旧版 FUSE 挂载，保留作参考 | ⚠️ deprecated |
 | `unmount <mountPoint>` | 卸载旧版 FUSE（fusermount3 -u） | ⚠️ deprecated |
 | `info <configPath>` | 查看 vault 状态 | ✅ |
@@ -212,7 +213,7 @@ fnOS 第三方 fpk 部署存在根本性 ACL 限制（不能写 `/vol02/1000-1-*
 | 文档 | 内容 |
 |------|------|
 | [README.md](README.md) | 本文档：项目总览、性能、威胁模型、快速上手 |
-| [docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md) | **Docker 部署指南**（v0.5.0+ 推荐）：架构、跨平台、配置、安全、运维 |
+| [docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md) | **Docker 部署指南**（v0.5.0+ 推荐）：架构、跨平台、配置、安全、运维、**Web UI** |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | 裸 binary + systemd 部署（开发者 / 无 Docker 环境） |
 | [docs/FPK_MIGRATION.md](docs/FPK_MIGRATION.md) | 老 fpk 迁移文档（v0.2-v0.3.1 已停止维护，迁移到 Docker） |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | 运维手册：巡检、故障排查、应急、监控、备份 |

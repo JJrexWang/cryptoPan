@@ -1,4 +1,55 @@
 
+## v0.6.0 — 2026-06-19（Web UI）
+
+### Added
+- **内置 Web UI**（`cryptopan serve`）—— 单进程同时跑 sync 守护进程 + HTTP server
+  - **Dashboard**（`/`）：状态、统计、最近事件
+  - **Browse**（`/browse?path=...`）：目录浏览 + 上传/下载/删除/新建目录
+  - **Logs**（`/logs?n=N`）：最近 log 事件
+  - **JSON API**（`/api/status`、`/api/info`）：监控集成
+  - **Health check**（`/healthz`，无需 auth）
+- **3 种状态指标**给 web UI：
+  - `syncer.Get() Status`：运行时间、push/pull/delete/rescan 计数、文件统计、最近错误
+  - `syncer.ListDir(path)`：浏览目录
+  - `syncer.TriggerRescan()`：手动 rescan
+- **logx ring buffer**：内存保留最近 200 条 log 给 web UI（`logx.ParseRecent(n)` 解析）
+- **HTML 模板 + 嵌入 CSS**：用 `embed.FS` 把 templates/*.html 编进 binary，零外部文件
+- **Basic Auth**（`CRYPTOPAN_WEB_USER` / `CRYPTOPAN_WEB_PASSWORD`）：
+  - 启用：强制要求密码，密码用 `subtle.ConstantTimeCompare` 防 timing attack
+  - 不启用：自动限制**仅 localhost** 访问，非 localhost 请求返回 403
+- **Config 扩展**：`web.bind` / `web.port` 在 cryptopan.yaml
+- **Docker**：
+  - EXPOSE 8080
+  - 镜像装 `wget`（healthcheck 用）
+  - Docker healthcheck 改用 `wget http://127.0.0.1:8080/healthz`
+  - 默认 CMD 从 `sync` 改成 `serve`
+  - `CRYPTOPAN_WEB_BIND` / `CRYPTOPAN_WEB_PORT` / `CRYPTOPAN_WEB_USER` / `CRYPTOPAN_WEB_PASSWORD` 环境变量
+
+### Changed
+- `cmd/cryptopan/main.go` 加 `serve` 子命令
+- `Dockerfile` 加 wget，CMD → serve
+- `internal/sync/syncer.go`：暴露 `Get()` / `ListDir()` / `TriggerRescan()` 方法，加 atomic counter
+- `internal/logx/logx.go`：加 ring buffer + `ParseRecent(n)`
+- `internal/store/store.go`：加 `Stats()` 方法
+- `internal/config/config.go`：加 `WebOpts` 字段
+
+### Verified（2026-06-19 端到端）
+- ✅ Dashboard 渲染正确：daemon running, plaintext/ciphertext 统计
+- ✅ Browse 渲染正确：文件/目录分类、面包屑、上传表单
+- ✅ Logs 渲染正确：解析 ring buffer 显示事件
+- ✅ JSON API `/api/status` 返回正确
+- ✅ `/healthz` 无需 auth 返回 ok
+- ✅ 写文件 → 自动加密 → dashboard 统计更新
+- ✅ Upload via web：HTTP 303 → 文件落 plaintext → sync 加密
+- ✅ Download via web：解密 + stream
+- ✅ Delete via web：返回 `{"ok":true}` + 文件从 plaintext 删除
+- ✅ Rescan 触发：rescanCount += 1
+- ✅ Basic Auth：401 (no auth) / 401 (wrong) / 200 (correct)
+- ✅ Localhost 限制：bind 0.0.0.0 + 无 auth → 非 localhost 403 + WARN log
+- ✅ Basic Auth + 0.0.0.0：非 localhost 200
+- ✅ `bash scripts/cron_check.sh` build + test + e2e 全过
+
+
 ## v0.5.0 — 2026-06-19（标准 Docker 镜像化）
 
 ### 重大决策

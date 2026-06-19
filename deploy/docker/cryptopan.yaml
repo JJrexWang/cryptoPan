@@ -5,6 +5,11 @@
 #
 # masterKey is loaded from /run/secrets/master.key at startup
 # (see internal/config/config.go: MasterKeyFile).
+#
+# web: web UI settings (v0.6.0+). When bind is non-localhost, you MUST
+# set CRYPTOPAN_WEB_USER and CRYPTOPAN_WEB_PASSWORD envvars (or use
+# docker secrets) — otherwise the web server refuses to listen.
+# webPort: HTTP port inside the container (docker-compose.yml maps it).
 
 masterKeyFile: /run/secrets/master.key
 
@@ -16,3 +21,7 @@ sync:
   debounceMs: 500
   conflictPolicy: mtime-newer-wins
   scanIntervalSeconds: 60
+
+web:
+  bind: "127.0.0.1"  # set to "0.0.0.0" only with basic auth
+  port: 8080

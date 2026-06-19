@@ -1,0 +1,13 @@
+{{define "logs-body"}}
+<h2>Recent Log Events</h2>
+<div class="card" style="padding: 0;">
+{{if .Events}}
+{{range .Events}}
+<div class="log {{.Level}}"><span class="time">{{.Time}}</span><span class="level">{{.Level}}</span>{{.Message}}</div>
+{{end}}
+{{else}}
+<div class="empty">No events.</div>
+{{end}}
+</div>
+<p class="muted" style="font-size:12px; text-align:center">Showing last {{len .Events}} events · <a href="/logs?n=500">500</a> · <a href="/logs?n=2000">2000</a></p>
+{{end}}

@@ -36,6 +36,6 @@ fi
 chmod 600 /run/secrets/master.key 2>/dev/null || true
 
 # ---- Run ----
-# We exec into cryptopan with whatever args docker-compose.yml / CMD passed.
-# Default CMD is: sync --config /etc/cryptopan/cryptopan.yaml
+# Default CMD runs the web UI (sync daemon + HTTP server in one process).
+# Override in docker-compose.yml if you only want sync (no web).
 exec cryptopan "$@"

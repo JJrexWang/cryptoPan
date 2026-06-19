@@ -1,10 +1,11 @@
 # cryptoPan Dockerfile — multi-stage
 #
-# Local build (single arch):    docker build -t cryptopan:0.5.0 .
-# Multi-arch build (buildx):    docker buildx build --platform linux/amd64,linux/arm64 -t cryptopan:0.5.0 --push .
+# Local build (single arch):    docker build -t cryptopan:0.6.0 .
+# Multi-arch build (buildx):    docker buildx build --platform linux/amd64,linux/arm64 -t cryptopan:0.6.0 --push .
 #
 # Runtime: alpine 3.20 (~15 MB), no FUSE / no SYS_ADMIN
 # v0.4.0+ uses userspace sync daemon
+# v0.6.0+ includes built-in web UI (cryptopan serve)
 
 # ============ Stage 1: build ============
 FROM golang:1.23-alpine AS build
@@ -33,14 +34,14 @@ FROM alpine:3.20 AS runtime
 
 # Metadata
 LABEL org.opencontainers.image.title="cryptoPan"
-LABEL org.opencontainers.image.description="Single-key XOR encryption for cloud drives. Userspace sync daemon."
+LABEL org.opencontainers.image.description="Single-key XOR encryption for cloud drives. Userspace sync daemon + web UI."
 LABEL org.opencontainers.image.source="https://github.com/jjrex/cryptopan"
 LABEL org.opencontainers.image.licenses="MIT"
-LABEL org.opencontainers.image.version="0.5.0"
+LABEL org.opencontainers.image.version="0.6.0"
 
-# Runtime deps: ca-certificates, tzdata
+# Runtime deps: ca-certificates, tzdata, wget (for healthcheck)
 # No fuse3 needed — v0.4.0+ uses userspace sync (no /dev/fuse required)
-RUN apk add --no-cache ca-certificates tzdata && \
+RUN apk add --no-cache ca-certificates tzdata wget && \
     addgroup -S cryptopan && \
     adduser -S -G cryptopan -h /var/lib/cryptopan -s /sbin/nologin cryptopan
 
@@ -57,9 +58,13 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 WORKDIR /var/lib/cryptopan
 USER cryptopan
 
-# Health check
+# Expose web UI port (v0.6.0+)
+EXPOSE 8080
+
+# Health check uses the web UI's /healthz endpoint (no auth)
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=10s \
-    CMD cryptopan info --config /etc/cryptopan/cryptopan.yaml || exit 1
+    CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-CMD ["sync", "--config", "/etc/cryptopan/cryptopan.yaml"]
+# Default CMD: run sync daemon + web UI together
+CMD ["serve", "--config", "/etc/cryptopan/cryptopan.yaml"]

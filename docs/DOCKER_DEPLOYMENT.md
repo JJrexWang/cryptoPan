@@ -398,3 +398,113 @@ ls /home/jjrex/cryptopan-vault
 - [docs/FPK_MIGRATION.md](FPK_MIGRATION.md) - 老 fpk 文档（已 deprecated，仅作迁移参考）
 - [docs/DESIGN.md](DESIGN.md) - 文件格式、索引设计
 - [docs/RUNBOOK.md](RUNBOOK.md) - 运维手册
+---
+
+## 十一、Web UI（v0.6.0+）
+
+cryptoPan 启动 `serve` 子命令时**同时**跑 sync 守护进程 + HTTP server。
+Web UI 提供状态监控、文件浏览、上传/下载、删除、rescan 等功能。
+
+### 快速访问
+
+容器默认 expose 8080 端口到 host 的 127.0.0.1:8080：
+
+```
+http://127.0.0.1:8080
+```
+
+### 页面
+
+| 路径 | 功能 |
+|---|---|
+| `/` | Dashboard：状态、统计、最近事件 |
+| `/browse?path=/` | 目录浏览（面包屑、表格、上传/下载/删除按钮） |
+| `/logs?n=100` | 最近 log 事件（默认 100，可加 n=500/2000） |
+| `/api/status` | JSON 状态快照（监控用） |
+| `/api/info` | JSON 配置信息（不含 master key） |
+| `/healthz` | 健康检查（**无需 auth**，Docker healthcheck 用） |
+
+### 截图
+
+```
+┌─ Dashboard ──────────────────────────────────────────────┐
+│  Daemon: Running    Plaintext: 12 files (3.4 MB)         │
+│  Ciphertext: 12 blobs (3.4 MB)   Push/Pull/Del: 8/2/1   │
+│                                                         │
+│  [ Trigger Rescan ]                                     │
+│                                                         │
+│  Recent Events:                                         │
+│   INFO  starting cryptopan serve ...                    │
+│   INFO  pushed hello.txt -> blob a3f1...                │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 启用 Basic Auth
+
+默认**不启用**auth，但**强制**只能从 localhost 访问（拒绝非 localhost 请求，返回 403）。
+要暴露到公网或局域网，必须设 `CRYPTOPAN_WEB_USER` + `CRYPTOPAN_WEB_PASSWORD`：
+
+```bash
+# .env
+CRYPTOPAN_WEB_BIND=0.0.0.0
+CRYPTOPAN_WEB_USER=admin
+CRYPTOPAN_WEB_PASSWORD=your-strong-password
+```
+
+```bash
+# 浏览器打开
+http://<host>:8080
+# 弹窗输入 user/password
+```
+
+**安全要点：**
+- ⚠️ **不要**用 `CRYPTOPAN_WEB_PASSWORD=...` 写进 git 跟踪的 .env
+- 更好的做法：用 Docker secret（`CRYPTOPAN_WEB_AUTH_FILE=./secrets/web_auth`，内容 `user:password`）
+- `/healthz` 始终免 auth（让 Docker healthcheck 不需要密码）
+- 认证密码用 `subtle.ConstantTimeCompare` 防 timing attack
+
+### 操作 API（JSON over HTTP）
+
+所有 mutation 操作都用 POST + JSON body：
+
+```bash
+# Upload file
+curl -X POST -F "file=@./local.txt" "http://localhost:8080/upload?path=/"
+
+# Delete
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"path":"/subdir/file.txt"}' \
+  http://localhost:8080/delete
+
+# Mkdir
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"path":"/","name":"photos"}' \
+  http://localhost:8080/mkdir
+
+# Trigger full rescan
+curl -X POST http://localhost:8080/rescan
+```
+
+### 架构
+
+`cryptopan serve` 单进程同时跑：
+1. **sync 守护进程**（goroutine 1）：监听 fsnotify、双向 sync
+2. **HTTP server**（goroutine 2）：net/http，handlers 共享 syncer 的 in-memory 状态
+
+Web UI **不引入新依赖**——只用 Go 标准库 `net/http` + `html/template` + `embed.FS`。
+前端是纯 HTML + 一段 CSS（无 JS 框架），交互逻辑用极简 vanilla JS。
+
+**优点**：
+- 零额外 binary、零额外容器
+- 状态共享（web UI 看到的就是 sync 守护进程的实时状态）
+- Docker 镜像大小不变（+2MB net/http 链接）
+
+### 故障排查
+
+| 症状 | 原因 | 修法 |
+|---|---|---|
+| 容器一直 unhealthy | web UI 没启动 | `docker compose logs cryptopan` 看启动错误 |
+| 403 Forbidden | localhost 限制 + 用了 0.0.0.0 bind 但没设 auth | 设 `CRYPTOPAN_WEB_USER` + `CRYPTOPAN_WEB_PASSWORD` |
+| 401 Unauthorized | basic auth 失败 | 检查 user/password |
+| 看不到日志 | `/healthz` 一直返回 ok 没问题 | web UI 是另一回事，看 `docker compose logs` |
+| Upload 后 plaintext 出现但 ciphertext 没 blob | sync 没启 / debounce 没到 | 触发 `/rescan` 或等 500ms |

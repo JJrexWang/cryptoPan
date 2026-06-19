@@ -14,7 +14,7 @@ version: "3.8"
 
 services:
   cryptopan:
-    image: ghcr.io/jjrex/cryptopan:0.5.0
+    image: ghcr.io/jjrex/cryptopan:0.6.0
     container_name: cryptopan
 
     # Restart policy: always come back unless explicitly stopped
@@ -24,6 +24,17 @@ services:
     # (more secure than env vars — not visible in `docker inspect`)
     secrets:
       - master_key
+    # Optional: web auth as a secret (recommended; see CRYPTOPAN_WEB_AUTH_FILE)
+    secrets:
+      - source: ${CRYPTOPAN_WEB_AUTH_FILE:-/dev/null}
+        target: web_auth
+        mode: 0400
+        optional: true
+
+    ports:
+      # Web UI (v0.6.0+). Bind to 127.0.0.1 by default — do NOT expose
+      # 0.0.0.0 unless you've set CRYPTOPAN_WEB_USER and CRYPTOPAN_WEB_PASSWORD.
+      - "${CRYPTOPAN_WEB_BIND:-127.0.0.1}:${CRYPTOPAN_WEB_PORT:-8080}:8080"
 
     volumes:
       # Bind mount ciphertext source (cloud drive / any directory)
@@ -40,13 +51,18 @@ services:
 
     environment:
       - TZ=${TZ:-UTC}
+      # Web UI authentication (v0.6.0+). Leave blank for localhost-only.
+      # When non-localhost binding, BOTH must be set.
+      - CRYPTOPAN_WEB_USER=${CRYPTOPAN_WEB_USER:-}
+      - CRYPTOPAN_WEB_PASSWORD=${CRYPTOPAN_WEB_PASSWORD:-}
 
-    # Default CMD from Dockerfile: sync --config /etc/cryptopan/cryptopan.yaml
-    command: ["sync", "--config", "/etc/cryptopan/cryptopan.yaml"]
+    # Default CMD from Dockerfile: serve --config /etc/cryptopan/cryptopan.yaml
+    # Override with `command:` to use just sync (no web UI) if you prefer.
+    command: ["serve", "--config", "/etc/cryptopan/cryptopan.yaml"]
 
-    # Health check (validates sync daemon + masterKeyFile readable)
+    # Health check uses the web UI's /healthz endpoint (no auth required)
     healthcheck:
-      test: ["CMD", "cryptopan", "info", "--config", "/etc/cryptopan/cryptopan.yaml"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -65,3 +81,5 @@ services:
 secrets:
   master_key:
     file: ${CRYPTOPAN_KEY_FILE:?CRYPTOPAN_KEY_FILE must be set in .env}
+  # CRYPTOPAN_WEB_AUTH_FILE is optional — pointing to a file with
+  # "user:password" on a single line enables basic auth.

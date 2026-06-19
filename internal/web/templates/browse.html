@@ -1,0 +1,88 @@
+{{define "browse-body"}}
+<div class="breadcrumb">
+{{range $i, $b := pathBreadcrumb $.Path}}
+  {{if $i}}<span class="sep">/</span>{{end}}
+  {{if eq $b.Path $.Path}}<strong>{{$b.Name}}</strong>{{else}}<a href="/browse?path={{$b.Path}}">{{$b.Name}}</a>{{end}}
+{{end}}
+</div>
+
+<div class="card">
+<h2 style="margin-top:0">📁 {{.Path}}</h2>
+
+<div class="upload-form">
+  <form method="POST" action="/upload?path={{.Path}}" enctype="multipart/form-data">
+    <input type="file" name="file" required>
+    <button type="submit">Upload</button>
+    <span class="muted" style="margin-left:12px">Max 100MB</span>
+  </form>
+  <form method="POST" action="/mkdir" style="margin-top:8px" onsubmit="return doMkdir(this, '{{.Path}}')">
+    <input type="text" name="name" placeholder="new-dir-name" pattern="[a-zA-Z0-9._-]+" required>
+    <button type="submit" class="secondary">Create Directory</button>
+  </form>
+</div>
+
+{{if .Entries}}
+<table>
+<thead>
+<tr><th>Name</th><th>Size</th><th>Modified</th><th>Blob</th><th class="right">Actions</th></tr>
+</thead>
+<tbody>
+{{if ne .Path "/"}}
+<tr><td><a href="/browse?path={{.Parent}}">↩ .. (parent)</a></td><td>—</td><td>—</td><td>—</td><td></td></tr>
+{{end}}
+{{range .Entries}}
+<tr class="{{if .IsDir}}isDir{{else}}isFile{{end}}">
+  <td>
+    {{if .IsDir}}<a href="/browse?path={{pathJoin $.Path .Name}}">{{.Name}}</a>
+    {{else}}{{.Name}}{{end}}
+  </td>
+  <td>{{if .IsDir}}—{{else}}{{humanBytes .Size}}{{end}}</td>
+  <td>{{fmtTimeShort .MTime}}</td>
+  <td class="muted">{{shortenHex .Hash 8}}</td>
+  <td class="right actions">
+    {{if not .IsDir}}
+      <a class="btn" href="/download?path={{pathJoin $.Path .Name}}">Download</a>
+    {{end}}
+    <form method="POST" action="/delete" onsubmit="return doDelete(this, '{{pathJoin $.Path .Name}}', {{.IsDir}})">
+      <button type="submit" class="danger">Delete</button>
+    </form>
+  </td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<div class="empty">Empty directory.</div>
+{{end}}
+</div>
+
+<script>
+function doDelete(f, path, isDir) {
+  if (!confirm('Delete ' + (isDir ? 'directory' : 'file') + ' "' + path + '"? This will also remove the encrypted blob.')) {
+    return false;
+  }
+  fetch('/delete', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({path: path})
+  }).then(r => {
+    if (r.ok) { location.reload(); }
+    else { alert('Delete failed: ' + r.statusText); }
+  });
+  return false;
+}
+function doMkdir(f, basePath) {
+  const name = f.name.value.trim();
+  if (!name) return false;
+  fetch('/mkdir', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({path: basePath, name: name})
+  }).then(r => {
+    if (r.ok) { location.reload(); }
+    else { alert('Mkdir failed: ' + r.statusText); }
+  });
+  return false;
+}
+</script>
+{{end}}

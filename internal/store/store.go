@@ -319,6 +319,27 @@ func (s *Store) BlobPath(hash string) string {
 	return filepath.Join(s.root, BlobsDirName, hash, BlobFileName)
 }
 
+// Stats returns the number of blob directories and the total bytes used
+// by all blobs under .cpm/blobs/. Used by the web UI.
+func (s *Store) Stats() (blobs int, totalBytes int64, err error) {
+	blobsDir := filepath.Join(s.root, BlobsDirName)
+	entries, err := os.ReadDir(blobsDir)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dataBin := filepath.Join(blobsDir, e.Name(), BlobFileName)
+		if info, err := os.Stat(dataBin); err == nil {
+			totalBytes += info.Size()
+			blobs++
+		}
+	}
+	return blobs, totalBytes, nil
+}
+
 // PrepareBlob creates the {hash}/ directory and returns the data.bin path
 // inside it. Callers should create the file for writing after this.
 func (s *Store) PrepareBlob(hash string) (string, error) {

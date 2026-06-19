@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -48,6 +49,108 @@ type Syncer struct {
 	syncMu   sync.Mutex // serializes push operations
 	syncState *syncState // in-memory cache of "what we last synced"
 	stopCh   chan struct{}
+	rescanCh chan struct{} // signals fullRescan
+
+	// Status / metrics (read by web UI)
+	startedAt  time.Time
+	running    atomic.Bool
+	pushCount  atomic.Int64
+	pullCount  atomic.Int64
+	delCount   atomic.Int64
+	rescanCnt  atomic.Int64
+	lastErrMu  sync.RWMutex
+	lastErr    string
+	lastErrAt  time.Time
+}
+
+// Status is a snapshot of the syncer's runtime state.
+type Status struct {
+	Running        bool      `json:"running"`
+	StartedAt      time.Time `json:"startedAt"`
+	UptimeSeconds  int64     `json:"uptimeSeconds"`
+	PushCount      int64     `json:"pushCount"`
+	PullCount      int64     `json:"pullCount"`
+	DeleteCount    int64     `json:"deleteCount"`
+	RescanCount    int64     `json:"rescanCount"`
+	LastError      string    `json:"lastError,omitempty"`
+	LastErrorAt    time.Time `json:"lastErrorAt,omitempty"`
+	PlaintextDir   string    `json:"plaintextDir"`
+	CiphertextDir  string    `json:"ciphertextDir"`
+	PlaintextFiles int       `json:"plaintextFiles"`
+	CiphertextBlobs int      `json:"ciphertextBlobs"`
+	TotalPlaintextBytes int64 `json:"totalPlaintextBytes"`
+	TotalCiphertextBytes int64 `json:"totalCiphertextBytes"`
+}
+
+// Get returns a snapshot of the current status. Safe to call concurrently.
+func (s *Syncer) Get() Status {
+	st := Status{
+		Running:        s.running.Load(),
+		StartedAt:      s.startedAt,
+		UptimeSeconds:  int64(time.Since(s.startedAt).Seconds()),
+		PushCount:      s.pushCount.Load(),
+		PullCount:      s.pullCount.Load(),
+		DeleteCount:    s.delCount.Load(),
+		RescanCount:    s.rescanCnt.Load(),
+		PlaintextDir:   s.cfg.PlaintextDir,
+		CiphertextDir:  s.cfg.CiphertextDir,
+	}
+	s.lastErrMu.RLock()
+	st.LastError = s.lastErr
+	st.LastErrorAt = s.lastErrAt
+	s.lastErrMu.RUnlock()
+
+	// Count plaintext files
+	if entries, err := os.ReadDir(s.cfg.PlaintextDir); err == nil {
+		count := 0
+		var totalBytes int64
+		filepath.WalkDir(s.cfg.PlaintextDir, func(p string, d os.DirEntry, err error) error {
+			if err != nil { return nil }
+			if d.IsDir() { return nil }
+			if strings.HasPrefix(filepath.Base(p), ".") { return nil }
+			count++
+			if info, err := d.Info(); err == nil {
+				totalBytes += info.Size()
+			}
+			return nil
+		})
+		_ = entries
+		st.PlaintextFiles = count
+		st.TotalPlaintextBytes = totalBytes
+	}
+
+	// Count ciphertext blobs
+	if blobs, totalBytes, err := s.store.Stats(); err == nil {
+		st.CiphertextBlobs = blobs
+		st.TotalCiphertextBytes = totalBytes
+	}
+	return st
+}
+
+// setErr records a recent error for status reporting.
+func (s *Syncer) setErr(err error) {
+	if err == nil { return }
+	s.lastErrMu.Lock()
+	s.lastErr = err.Error()
+	s.lastErrAt = time.Now()
+	s.lastErrMu.Unlock()
+}
+
+// TriggerRescan requests an immediate full rescan. Non-blocking;
+// duplicate triggers are coalesced.
+func (s *Syncer) TriggerRescan() {
+	select {
+	case s.rescanCh <- struct{}{}:
+		s.rescanCnt.Add(1)
+	default:
+	}
+}
+
+// ListDir lists the entries of a directory in the ciphertext store.
+// path is "/" for root.
+func (s *Syncer) ListDir(path string) ([]*store.Entry, error) {
+	if path == "" { path = "/" }
+	return s.store.List(path)
 }
 
 // Config for the syncer.
@@ -122,14 +225,20 @@ func New(cfg *Config) (*Syncer, error) {
 		key:       cfg.MasterKey,
 		syncState: newSyncState(),
 		stopCh:    make(chan struct{}),
+		rescanCh:  make(chan struct{}, 1),
 	}, nil
 }
 
 // Run starts the syncer. Blocks until ctx is cancelled or Stop is called.
 func (s *Syncer) Run(ctx context.Context) error {
+	s.startedAt = time.Now()
+	s.running.Store(true)
+	defer s.running.Store(false)
+
 	// Initial scan: do a full diff between plaintext and ciphertext.
 	if err := s.initialScan(); err != nil {
 		logx.Warnf("initial scan: %v", err)
+		s.setErr(err)
 	}
 
 	w, err := fsnotify.NewWatcher()
@@ -176,11 +285,20 @@ func (s *Syncer) Run(ctx context.Context) error {
 				return nil
 			}
 			logx.Warnf("watcher error: %v", err)
+			s.setErr(err)
 
 		case <-scanTicker.C:
 			logx.Infof("periodic rescan triggered")
 			if err := s.fullRescan(); err != nil {
 				logx.Warnf("rescan: %v", err)
+				s.setErr(err)
+			}
+
+		case <-s.rescanCh:
+			logx.Infof("manual rescan triggered")
+			if err := s.fullRescan(); err != nil {
+				logx.Warnf("rescan: %v", err)
+				s.setErr(err)
 			}
 
 		case <-time.After(debounce):
@@ -199,6 +317,9 @@ func (s *Syncer) Run(ctx context.Context) error {
 			for _, p := range ready {
 				if err := s.handlePlaintextEvent(p); err != nil {
 					logx.Warnf("handle %s: %v", p, err)
+					s.setErr(err)
+				} else {
+					s.pushCount.Add(1)
 				}
 			}
 		}
@@ -503,6 +624,7 @@ func (s *Syncer) deleteFromCiphertext(rel string) error {
 	}
 	s.syncState.del(rel)
 	if removed {
+		s.delCount.Add(1)
 		logx.Infof("deleted %s from ciphertext", rel)
 	}
 	return nil
@@ -593,6 +715,7 @@ func (s *Syncer) pullMissingCiphertext(knownPlaintext map[string]os.FileInfo) er
 				logx.Warnf("pull %s: %v", rel, err)
 				continue
 			}
+			s.pullCount.Add(1)
 			logx.Infof("pulled %s <- blob %s (%d bytes)", rel, e.Hash, e.Size)
 		}
 		return nil
