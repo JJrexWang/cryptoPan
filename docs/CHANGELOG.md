@@ -57,7 +57,7 @@
 fnOS 第三方 fpk 模式撞墙：v0.2.0 → v0.3.1 共 5 个版本，最终 `/vol02/1000-1-*` 子目录 ACL 不可逾越。
 
 ### Added
-- **标准 Docker 镜像**（`ghcr.io/jjrexwang/cryptopan:0.5.0`）
+- **标准 Docker 镜像**（`ghcr.io/jjrexwang/cryptopan:v0.6.1`）
   - 多阶段构建（Go 1.23-alpine → alpine 3.20 runtime）
   - 多架构支持：`linux/amd64` + `linux/arm64`
   - 镜像大小 ~15 MB
@@ -359,8 +359,8 @@ fnOS 第三方 fpk 模式撞墙：v0.2.0 → v0.3.1 共 5 个版本，最终 `/v
 - deploy/docker/entrypoint.sh：cp master.key 到 tmpfs 再 chmod
 - Dockerfile：装 wget（healthcheck 用），USER root（bind mount 兼容性）
 
-### Verified（实际跑 cryptopan:0.6.0 镜像）
-- ✅ `cryptopan:0.6.0` 镜像构建成功（32.3 MB，alpine 3.20）
+### Verified（实际跑 cryptopan:v0.6.1 镜像）
+- ✅ `cryptopan:v0.6.1` 镜像构建成功（32.3 MB，alpine 3.20）
 - ✅ `docker compose up -d` 启动 healthy
 - ✅ `curl http://127.0.0.1:8080/healthz` 返回 `ok`
 - ✅ Dashboard / Browse / Logs 渲染正确（HTTP 200, 6.3KB HTML）

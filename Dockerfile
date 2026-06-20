@@ -1,7 +1,7 @@
 # cryptoPan Dockerfile — multi-stage
 #
-# Local build (single arch):    docker build -t cryptopan:0.6.0 .
-# Multi-arch build (buildx):    docker buildx build --platform linux/amd64,linux/arm64 -t cryptopan:0.6.0 --push .
+# Local build (single arch):    docker build -t cryptopan:v0.6.1 .
+# Multi-arch build (buildx):    docker buildx build --platform linux/amd64,linux/arm64 -t cryptopan:v0.6.1 --push .
 #
 # Runtime: alpine 3.20 (~15 MB), no FUSE / no SYS_ADMIN
 # v0.4.0+ uses userspace sync daemon

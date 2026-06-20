@@ -17,7 +17,7 @@ set -euo pipefail
 DEPLOY_DIR="/opt/cryptopan"
 SECRETS_DIR="${DEPLOY_DIR}/secrets"
 KEY_FILE="${SECRETS_DIR}/master.key"
-IMAGE="ghcr.io/jjrexwang/cryptopan:0.5.0"
+IMAGE="ghcr.io/jjrexwang/cryptopan:v0.6.1"
 
 # Defaults (override via env or interactive prompt)
 : "${CRYPTOPAN_CIPHERTEXT_DIR:=/mnt/cloud/webdav-mount/cryptopan}"
